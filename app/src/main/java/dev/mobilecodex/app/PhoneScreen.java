@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import static dev.mobilecodex.app.core.Texts.t;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import org.json.JSONArray;
@@ -12,6 +13,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Short-lived node references, never persisted. Coordinates and nodes share one observation. */
 final class PhoneScreen implements AutoCloseable {
+    private record PendingNode(AccessibilityNodeInfo node, String parentId) {}
     final String id = UUID.randomUUID().toString();
     final long revision, capturedAt = SystemClock.uptimeMillis();
     final int width, height, windowId;
@@ -24,32 +26,50 @@ final class PhoneScreen implements AutoCloseable {
         this.revision = revision; this.width = width; this.height = height;
         windowId = root.getWindowId(); packageName = value(root.getPackageName());
         JSONArray items = new JSONArray();
-        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
-        queue.add(AccessibilityNodeInfo.obtain(root));
+        ArrayDeque<PendingNode> queue = new ArrayDeque<>();
+        queue.add(new PendingNode(AccessibilityNodeInfo.obtain(root), null));
         boolean truncated = false;
         try {
             int visited = 0;
             while (!queue.isEmpty() && visited++ < 600) {
-                AccessibilityNodeInfo node = queue.removeFirst();
+                PendingNode pending = queue.removeFirst();
+                AccessibilityNodeInfo node = pending.node();
                 String key = "n" + nodes.size(); nodes.put(key, node);
                 Rect box = new Rect(); node.getBoundsInScreen(box); bounds.put(key, box);
                 boolean visible = node.isVisibleToUser(), password = node.isPassword();
                 passwordVisible |= password && visible;
-                if (visible) items.put(obj("id", key, "text", password ? "[password]" : value(node.getText()),
-                    "description", password ? "[password]" : value(node.getContentDescription()),
-                    "class", value(node.getClassName()), "viewId", node.getViewIdResourceName(),
-                    "bounds", array(box.left, box.top, box.right, box.bottom), "clickable", node.isClickable(),
-                    "longClickable", node.isLongClickable(), "editable", node.isEditable(), "scrollable", node.isScrollable(),
-                    "enabled", node.isEnabled(), "focused", node.isFocused(), "checked", node.isChecked(), "password", password));
+                if (visible) items.put(nodeData(key, pending.parentId(), node, box, password));
+                String childParent = visible ? key : pending.parentId();
                 for (int i = 0; i < node.getChildCount(); i++) {
                     if (nodes.size() + queue.size() >= 600) { truncated = true; break; }
-                    AccessibilityNodeInfo child = node.getChild(i); if (child != null) queue.addLast(child);
+                    AccessibilityNodeInfo child = node.getChild(i);
+                    if (child != null) queue.addLast(new PendingNode(child, childParent));
                 }
             }
             truncated |= !queue.isEmpty();
-        } finally { while (!queue.isEmpty()) queue.removeFirst().recycle(); }
+        } finally { while (!queue.isEmpty()) queue.removeFirst().node().recycle(); }
         data = obj("snapshotId", id, "package", packageName, "windowId", windowId, "width", width, "height", height,
             "coordinateSpace", "physical_screen_pixels", "nodes", items, "truncated", truncated);
+    }
+    private static JSONObject nodeData(String id, String parentId, AccessibilityNodeInfo node, Rect box, boolean password) throws Exception {
+        JSONObject data = obj("id", id, "text", password ? "[password]" : value(node.getText()),
+            "description", password ? "[password]" : value(node.getContentDescription()),
+            "class", value(node.getClassName()), "viewId", node.getViewIdResourceName(),
+            "bounds", array(box.left, box.top, box.right, box.bottom), "clickable", node.isClickable(),
+            "longClickable", node.isLongClickable(), "editable", node.isEditable(), "scrollable", node.isScrollable(),
+            "enabled", node.isEnabled(), "focused", node.isFocused(), "checked", node.isChecked(), "password", password);
+        if (parentId != null) data.put("parentId", parentId);
+        if (password) return data;
+
+        String state = Build.VERSION.SDK_INT >= 30 ? value(node.getStateDescription()) : "";
+        if (!state.isBlank()) data.put("stateDescription", state);
+        AccessibilityNodeInfo.RangeInfo range = node.getRangeInfo();
+        if (range != null) {
+            float min = range.getMin(), max = range.getMax(), current = range.getCurrent();
+            if (Float.isFinite(min) && Float.isFinite(max) && Float.isFinite(current) && min <= current && current <= max)
+                data.put("range", obj("min", min, "max", max, "current", current));
+        }
+        return data;
     }
     void requireFresh(String requested, long currentRevision, int currentWindow, String currentPackage, int currentWidth, int currentHeight) throws IOException {
         if (!id.equals(requested) || revision != currentRevision || SystemClock.uptimeMillis() - capturedAt > 30000 ||

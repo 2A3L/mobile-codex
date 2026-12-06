@@ -10,6 +10,8 @@ import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
@@ -17,6 +19,7 @@ import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.net.Uri;
 import java.io.IOException;
+import java.util.List;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -32,6 +35,20 @@ import static org.junit.Assert.*;
 public class PhoneIntegrationsTest {
     private static final Uri AUDIO = Uri.parse("content://audio-fixture/voice.ogg");
     private static final Uri TEXT = Uri.parse("content://audio-fixture/note.txt");
+
+    @Test public void deviceMediaSignalIgnoresNotificationsAndAssistantSpeech() {
+        Context context = RuntimeEnvironment.getApplication();
+        var manager = Shadows.shadowOf(context.getSystemService(AudioManager.class));
+        AudioAttributes assistant = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).build();
+        AudioAttributes notification = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build();
+        AudioAttributes media = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
+        try {
+            manager.setActivePlaybackConfigurationsFor(List.of(assistant, notification));
+            assertEquals(Boolean.FALSE, PhoneIntegrations.deviceMediaActive(context));
+            manager.setActivePlaybackConfigurationsFor(List.of(assistant, notification, media));
+            assertEquals(Boolean.TRUE, PhoneIntegrations.deviceMediaActive(context));
+        } finally { manager.setActivePlaybackConfigurationsFor(List.of()); }
+    }
 
     @Test public void nowPlayingRequiresAccessAndUsesOnlyThePlayingSession() throws Exception {
         Context context = RuntimeEnvironment.getApplication();

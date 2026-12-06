@@ -360,6 +360,8 @@ public final class PhoneUseService extends AccessibilityService {
         try { requireDefaultDisplay(root); screen = new PhoneScreen(root, revision, metrics.widthPixels, metrics.heightPixels); }
         finally { root.recycle(); }
         PhoneScreen captured = screen;
+        Boolean mediaActive = PhoneIntegrations.deviceMediaActive(this);
+        if (mediaActive != null) captured.data.put("deviceMediaActive", mediaActive);
         Rect overlay = stopBounds();
         Rect chat = floatingChat == null ? new Rect() : floatingChat.bounds(); captured.data.put("floatingChatBounds", array(chat.left, chat.top, chat.right, chat.bottom));
         Rect reply = assistantResult == null ? new Rect() : assistantResult.bounds();

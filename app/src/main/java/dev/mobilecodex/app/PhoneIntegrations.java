@@ -7,6 +7,8 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -21,6 +23,17 @@ import static dev.mobilecodex.app.core.Json.obj;
 
 final class PhoneIntegrations {
     private PhoneIntegrations() {}
+
+    static Boolean deviceMediaActive(Context context) {
+        AudioManager manager = context.getSystemService(AudioManager.class);
+        if (manager == null) return null;
+        try {
+            return manager.getActivePlaybackConfigurations().stream()
+                .anyMatch(player -> player.getAudioAttributes().getUsage() == AudioAttributes.USAGE_MEDIA);
+        } catch (SecurityException unavailable) {
+            return null;
+        }
+    }
 
     static boolean nowPlayingAccessGranted(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);

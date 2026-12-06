@@ -3,6 +3,7 @@ package dev.mobilecodex.app;
 import android.app.Application;
 import android.content.Context;
 import android.graphics.Rect;
+import android.os.Build;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityRecord;
@@ -32,12 +33,40 @@ public class PhoneUseTest {
         AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
         root.setPackageName("test.app"); root.setText("private-password"); root.setContentDescription("also-private");
         root.setPassword(true); root.setVisibleToUser(true); root.setBoundsInScreen(new Rect(0, 0, 200, 80));
+        root.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0, 100, 25));
+        if (Build.VERSION.SDK_INT >= 30) root.setStateDescription("private-state");
         try (PhoneScreen screen = new PhoneScreen(root, 7, 400, 800)) {
             assertTrue(screen.passwordVisible);
             assertFalse(screen.data.toString().contains("private-password"));
             assertFalse(screen.data.toString().contains("also-private"));
-            assertEquals("[password]", screen.data.getJSONArray("nodes").getJSONObject(0).getString("text"));
+            JSONObject node = screen.data.getJSONArray("nodes").getJSONObject(0);
+            assertEquals("[password]", node.getString("text"));
+            assertFalse(node.has("stateDescription"));
+            assertFalse(node.has("range"));
         } finally { root.recycle(); }
+    }
+    @Test public void playbackControlsRetainVisibleGroupAndValidProgress() throws Exception {
+        AccessibilityNodeInfo row = AccessibilityNodeInfo.obtain();
+        AccessibilityNodeInfo wrapper = AccessibilityNodeInfo.obtain();
+        AccessibilityNodeInfo progress = AccessibilityNodeInfo.obtain();
+        AccessibilityNodeInfo invalid = AccessibilityNodeInfo.obtain();
+        row.setVisibleToUser(true); progress.setVisibleToUser(true); invalid.setVisibleToUser(true);
+        progress.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0, 100, 25));
+        invalid.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0, 100, 120));
+        if (Build.VERSION.SDK_INT >= 30) progress.setStateDescription("Playing");
+        Shadows.shadowOf(row).addChild(wrapper);
+        Shadows.shadowOf(row).addChild(invalid);
+        Shadows.shadowOf(wrapper).addChild(progress);
+        try (PhoneScreen screen = new PhoneScreen(row, 7, 400, 800)) {
+            var nodes = screen.data.getJSONArray("nodes");
+            assertEquals(3, nodes.length());
+            assertFalse(nodes.getJSONObject(1).has("range"));
+            JSONObject playback = nodes.getJSONObject(2);
+            assertEquals(nodes.getJSONObject(0).getString("id"), playback.getString("parentId"));
+            assertEquals(25, playback.getJSONObject("range").getInt("current"));
+            assertEquals(100, playback.getJSONObject("range").getInt("max"));
+            assertEquals(Build.VERSION.SDK_INT >= 30 ? "Playing" : "", playback.optString("stateDescription"));
+        } finally { row.recycle(); }
     }
     @Test public void observationCannotBeReusedAfterScreenChangeRotationOrAppSwitch() throws Exception {
         AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain(); root.setPackageName("test.app");
