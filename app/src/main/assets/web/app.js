@@ -1665,6 +1665,16 @@
     const access = state.mediaStatus?.accessGranted;
     $('phone-media-controls').hidden = typeof access !== 'boolean';
     if (typeof access === 'boolean') $('phone-media-status').textContent = t(access ? '알림 접근 권한이 켜져 있습니다.' : '알림 접근 권한이 필요합니다.');
+    renderExternalIntegrations();
+  }
+  function renderExternalIntegrations() {
+    const integrations = state.externalIntegrations || {};
+    for (const [name, configured] of [['mail', integrations.mailConfigured], ['music', integrations.musicConfigured]]) {
+      $(name + '-integration').hidden = typeof configured !== 'boolean';
+      if (typeof configured === 'boolean')
+        $(name + '-integration-status').textContent = t(configured ? '설정됨' : '설정되지 않음');
+    }
+    $('music-integration-microphone').hidden = integrations.microphoneGranted !== false;
   }
   async function continueWithPhoneTools() {
     if (sending || voiceStarting || voiceActive || !draftScope) return;
@@ -2924,6 +2934,17 @@
   on('devtools-check', checkDevtools);
   on('floating-chat', () => call('ui.floatingChat')); on('phone-settings', () => call('ui.phoneSettings')); on('phone-enable', enablePhone);
   on('phone-media-settings', () => call('ui.mediaSettings'));
+  for (const [id, action] of [
+    ['mail-integration-configure', 'ui.configureMail'],
+    ['music-integration-configure', 'ui.configureMusic'],
+    ['music-integration-microphone', 'ui.musicMicrophonePermission']
+  ]) on(id, async () => {
+    const control = $(id);
+    if (control.disabled) return;
+    control.disabled = true;
+    try { await call(action); }
+    finally { control.disabled = false; }
+  });
   on('phone-chat-action', runPhoneChatAction);
   on('phone-disable', stopPhone); on('phone-stop-banner', stopPhone);
   ['edit-config', 'tools-config'].forEach(id => on(id, config)); on('config-save', async () => { await call('config.save', {content: $('config-editor').value}); configOriginal = $('config-editor').value; await call('runtime.start'); close('config-dialog'); toast(t('설정을 적용했습니다.')); });

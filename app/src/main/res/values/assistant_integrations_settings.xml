@@ -1,0 +1,18 @@
+<resources>
+    <string name="assistant_smtp_title">Email delivery</string>
+    <string name="assistant_smtp_description">Set up your mail provider\'s SMTP server with implicit TLS. The provider may require an app password. The app will ask you to confirm each email before sending.</string>
+    <string name="assistant_smtp_host">SMTP server</string>
+    <string name="assistant_smtp_port">TLS port</string>
+    <string name="assistant_smtp_username">Email address</string>
+    <string name="assistant_smtp_credential">SMTP password</string>
+    <string name="assistant_smtp_invalid">Check the server, port, and email address. Enter a password when changing the server or account.</string>
+    <string name="assistant_audd_title">Ambient music recognition</string>
+    <string name="assistant_audd_description">Enter your AudD API token. A short microphone clip is sent to AudD after you approve a recognition request. Requests may count toward your AudD plan.</string>
+    <string name="assistant_audd_token">AudD API token</string>
+    <string name="assistant_audd_invalid">Enter a valid AudD API token without spaces.</string>
+    <string name="assistant_credential_saved">Credential saved on this device</string>
+    <string name="assistant_config_save">Save</string>
+    <string name="assistant_config_clear">Remove</string>
+    <string name="assistant_config_write_failed">Could not save the settings securely. Try again.</string>
+    <string name="assistant_config_clear_failed">Could not remove the settings. Try again.</string>
+</resources>

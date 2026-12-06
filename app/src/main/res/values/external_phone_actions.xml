@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_external_music_title">Identify music</string>
+    <string name="phone_external_music_preview">Record up to 10 seconds from the microphone and send the clip to AudD for song identification. Background voices may be included. This request may use your AudD quota or incur a charge.</string>
+    <string name="phone_external_music_confirm">Record and identify</string>
+    <string name="phone_external_mail_title">Send email</string>
+    <string name="phone_external_mail_preview">From %1$s\nServer %2$s:%3$d\nTo %4$s\nSubject %5$s\n\n%6$s</string>
+    <string name="phone_external_mail_confirm">Send email</string>
+    <string name="phone_external_invalid_request">Invalid phone integration request.</string>
+    <string name="phone_external_music_setup">Configure AudD in Settings → Tools to identify music from the microphone.</string>
+    <string name="phone_external_microphone_setup">Allow microphone access in Settings → Tools before identifying music.</string>
+    <string name="phone_external_mail_setup">Configure an SMTP account in Settings → Tools to send email.</string>
+    <string name="phone_external_settings_changed">The integration settings changed. Request a new confirmation.</string>
+    <string name="phone_external_foreground">Keep this chat open in Mobile Codex to confirm the action.</string>
+    <string name="phone_external_settings_secure">Close the credential settings manually before using phone controls.</string>
+    <string name="phone_external_in_progress">Another phone action is awaiting confirmation or running.</string>
+    <string name="phone_external_already_requested">This operation was already requested in this turn. Check the previous result before retrying.</string>
+    <string name="phone_external_cancelled">The phone action was cancelled before it could finish.</string>
+    <string name="phone_external_audio_busy">Stop voice input or the voice conversation before identifying music.</string>
+    <string name="phone_external_listening">Listening for music for up to 10 seconds.</string>
+    <string name="phone_external_failed">The phone integration could not complete the request.</string>
+    <string name="phone_external_mail_late_accepted">The mail server accepted the message.</string>
+    <string name="phone_external_mail_late_uncertain">The mail server may have received the message. Check your sent mail before trying again.</string>
+</resources>

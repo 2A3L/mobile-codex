@@ -116,6 +116,42 @@ test('currently playing opens optional Android notification access settings', as
   assert.equal($('phone-chat-help').hidden, true);
 });
 
+test('external integrations show status and delegate setup without collecting credentials or recording', async () => {
+  const {w, $, state, calls} = setup({});
+  await tick();
+  assert.equal($('mail-integration').hidden, true);
+  assert.equal($('music-integration').hidden, true);
+
+  w.mobileCodexEvent('state', {...state, externalIntegrations:{
+    mailConfigured:true, musicConfigured:false, microphoneGranted:false
+  }});
+  assert.equal($('mail-integration').hidden, false);
+  assert.equal($('mail-integration-status').textContent, 'Configured');
+  assert.equal($('music-integration').hidden, false);
+  assert.equal($('music-integration-status').textContent, 'Not configured');
+  assert.match($('mail-integration').textContent, /confirm each email/);
+  assert.match($('music-integration').textContent, /short microphone recording to AudD/);
+  assert.equal(w.document.querySelectorAll('#mail-integration :is(input,textarea), #music-integration :is(input,textarea)').length, 0);
+  assert.equal($('phone-chat-help').hidden, true);
+  assert.equal($('music-integration-microphone').hidden, false);
+  const firstAction = calls.length;
+  $('mail-integration-configure').click();
+  $('music-integration-configure').click();
+  $('music-integration-microphone').click();
+  await tick();
+  assert.deepEqual(calls.slice(firstAction).map(({action,args}) => ({action,args})), [
+    {action:'ui.configureMail',args:{}}, {action:'ui.configureMusic',args:{}},
+    {action:'ui.musicMicrophonePermission',args:{}}
+  ]);
+
+  w.mobileCodexEvent('state', {...state, externalIntegrations:{
+    mailConfigured:false, musicConfigured:true, microphoneGranted:true
+  }});
+  assert.equal($('mail-integration-status').textContent, 'Not configured');
+  assert.equal($('music-integration-status').textContent, 'Configured');
+  assert.equal($('music-integration-microphone').hidden, true);
+});
+
 test('a pending fork cannot submit to the original or return a user from another chat', async () => {
   let finishFork;
   const response = new Promise(resolve => { finishFork = resolve; });

@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import dev.mobilecodex.app.core.*;
 import static dev.mobilecodex.app.core.Json.*;
 
@@ -49,17 +50,27 @@ public final class Engine {
     public interface Ui {
         void event(String name, JSONObject data);
         void approval(Approval approval);
+        default boolean availableForPhoneAction(boolean microphone) { return false; }
     }
     public interface Reply { void complete(JSONObject result, Throwable error); }
     /** Narrow in-process seam for protocol regression tests; production always uses RpcClient. */
     interface TestTransport { JSONObject call(String method, JSONObject params) throws Exception; }
     interface TestAgentTransport { void handle(String action, JSONObject args, Reply reply); }
+    interface ExternalPhonePlanFactory { ExternalPhoneActions.Plan create(Context context, String tool, JSONObject args) throws Exception; }
     public static final class Approval {
         public final String id = UUID.randomUUID().toString();
-        public final String title, message;
+        public final String title, message, confirmLabel;
         public final CompletableFuture<Boolean> decision = new CompletableFuture<>();
-        Approval(String title, String message) { this.title = title; this.message = message; }
+        Approval(String title, String message) { this(title, message, null); }
+        Approval(String title, String message, String confirmLabel) {
+            this.title = title; this.message = message; this.confirmLabel = confirmLabel;
+        }
     }
+    private record ExternalPhoneAction(String owner, String turn, RpcClient connection, Ui requester,
+            ExternalPhoneActions.Plan plan, Approval approval, AtomicBoolean cancelled) {
+        void cancel() { cancelled.set(true); approval.decision.complete(false); }
+    }
+    private record ExternalPhoneAttempts(String turn, Set<String> fingerprints) {}
     private final Context context;
     private final UsageWidgetStore usageWidgets;
     public final DocumentStore documents;
@@ -68,6 +79,9 @@ public final class Engine {
     public final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService approvalTimer = Executors.newSingleThreadScheduledExecutor();
     private volatile Ui ui;
+    private volatile ExternalPhoneAction externalPhoneAction;
+    private final Map<String, ExternalPhoneAttempts> externalPhoneAttempts = new HashMap<>();
+    private ExternalPhonePlanFactory externalPhonePlanFactory = ExternalPhoneActions::prepare;
     private final Set<Ui> observers = new CopyOnWriteArraySet<>();
     private final ChangeReview changes;
     private Process process;
@@ -266,7 +280,7 @@ public final class Engine {
             if (this.ui == ui) { promoteWidgetRuntime(); linuxCodex.check(); }
             else if (this.ui == null && observers.isEmpty()) releaseWidgetRuntime();
             publish();
-            if (pendingApproval != null && !pendingApproval.decision.isDone()) ui.approval(pendingApproval);
+            showPendingApproval(ui);
             if (pendingConsultation != null) ui.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared));
             requests.forEach((key, request) -> event("server.request", obj("key", key, "method", request.method, "params", requestUiParams(request))));
         });
@@ -304,10 +318,17 @@ public final class Engine {
             publish(); throw error;
         } finally { lastAccountCheckElapsed = SystemClock.elapsedRealtime(); }
     }
-    public void observe(Ui observer) { observers.add(observer); io.execute(() -> { if (observers.contains(observer)) { promoteWidgetRuntime(); observer.event("state", snapshot()); if (pendingApproval != null && !pendingApproval.decision.isDone()) observer.approval(pendingApproval); if (pendingConsultation != null) observer.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared)); requests.forEach((key, request) -> observer.event("server.request", obj("key", key, "method", request.method, "params", requestUiParams(request)))); } else if (ui == null && observers.isEmpty()) releaseWidgetRuntime(); }); }
+    public void observe(Ui observer) { observers.add(observer); io.execute(() -> { if (observers.contains(observer)) { promoteWidgetRuntime(); observer.event("state", snapshot()); showPendingApproval(observer); if (pendingConsultation != null) observer.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared)); requests.forEach((key, request) -> observer.event("server.request", obj("key", key, "method", request.method, "params", requestUiParams(request)))); } else if (ui == null && observers.isEmpty()) releaseWidgetRuntime(); }); }
+    private void showPendingApproval(Ui target) {
+        Approval approval = pendingApproval;
+        ExternalPhoneAction action = externalPhoneAction;
+        if (approval != null && !approval.decision.isDone()
+                && (action == null || action.approval != approval || action.requester == target)) target.approval(approval);
+    }
     public void unobserve(Ui observer) { observers.remove(observer); }
     void setTestTransport(TestTransport value) { testTransport = value; }
     void setTestAgentTransport(TestAgentTransport value) { testAgentTransport = value; }
+    void setTestExternalPhonePlanFactory(ExternalPhonePlanFactory factory) { externalPhonePlanFactory = factory; }
     void setTestAccountValidation(boolean value) { testAccountValidation = value; }
     File processHomeForTest() { return processHome; }
     private void event(String name, JSONObject data) {
@@ -358,6 +379,7 @@ public final class Engine {
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", phoneToolsVersion() >= 1,
             "phoneToolsCurrent", phoneToolsVersion() >= PhoneToolCatalog.VERSION,
             "mediaStatus", obj("accessGranted", PhoneIntegrations.nowPlayingAccessGranted(context)),
+            "externalIntegrations", ExternalPhoneActions.status(context),
             "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
             "directWorkspace", documents.directDirectory() != null, "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
     }
@@ -582,6 +604,7 @@ public final class Engine {
     void liveAudioChanged(JSONObject state) { event("live.audio", state); }
     public void stopLiveFromActivity() { io.execute(this::stopLive); }
     private JSONObject startLive(JSONObject args) throws Exception {
+        if (externalMicrophoneBusy()) throw new IOException(context.getString(R.string.phone_external_in_progress));
         ensureEngineIdle();
         String key = args.getString("key"), sdp = args.getString("sdp");
         String language = args.optString("language", "auto");
@@ -702,7 +725,10 @@ public final class Engine {
             reply.complete(null, new IOException(t("제거된 기능입니다."))); return;
         }
         // Never queue consent revocation behind a slow engine/tool operation.
-        if (Set.of("phone.stop", "chat.stop", "runtime.stop", "auth.logout").contains(action)) PhoneUseService.stopControl();
+        if (Set.of("phone.stop", "chat.stop", "runtime.stop", "auth.logout").contains(action)) {
+            cancelExternalPhoneAction(null);
+            PhoneUseService.stopControl();
+        }
         // Installation cancellation must not queue behind a long Codex RPC.
         if (action.equals("linux.cancel")) { linux.cancel(); reply.complete(linux.status(), null); return; }
         io.execute(() -> {
@@ -949,7 +975,11 @@ public final class Engine {
                         String key = args.has("workspaceKey") ? args.optString("workspaceKey", "") : documents.key();
                         documents.selectProject(key); clearActive(); draftAgents = new JSONArray(); publish(); reply.complete(snapshot(), null);
                     }
-                    case "chat.resume" -> { resume(args.getString("id")); draftAgents = new JSONArray(); reply.complete(snapshot(), null); }
+                    case "chat.resume" -> {
+                        String target = args.getString("id");
+                        if (!threadId.equals(target)) cancelExternalPhoneAction(threadId);
+                        resume(target); draftAgents = new JSONArray(); reply.complete(snapshot(), null);
+                    }
                     case "chat.agents.set" -> { setAgents(args.optJSONArray("agents")); reply.complete(snapshot(), null); }
                     case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(snapshot(), null); }
                     case "chat.fork" -> { forkChat(args); reply.complete(snapshot(),null); }
@@ -1001,7 +1031,10 @@ public final class Engine {
         busy = !turnId.isBlank() || groupRunning(threadId);
         status = busy ? (!speaking.isBlank() && !speaking.equals(AgentGroup.CODEX) ? AgentGroup.name(speaking) + " · " + t("응답 중") : t("작업 중")) : (ready ? t("연결됨") : status);
     }
-    private void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("연결됨"); }
+    private void clearActive() {
+        cancelExternalPhoneAction(threadId);
+        stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("연결됨");
+    }
     public boolean isBusy() { return busy; }
     private boolean hasRunningTurns() { return !runningTurns.isEmpty(); }
     private boolean hasProOperations() {
@@ -1056,6 +1089,8 @@ public final class Engine {
     }
     void reconcileService() { if (!io.isShutdown()) io.execute(this::stopServiceIfIdle); }
     private void clearRunningState() {
+        cancelExternalPhoneAction(null);
+        externalPhoneAttempts.clear();
         clearLive("runtimeStopped");
         GroupRun run = group; if (run != null) cancelGroup(run);
         if (pendingConsultation != null) finishConsultation(pendingConsultation, "failed", t("Codex 연결이 종료되어 Pro 문의를 완료하지 못했습니다."), null);
@@ -2645,6 +2680,8 @@ public final class Engine {
                 String completedId = completedTurn == null ? "" : completedTurn.optString("id");
                 String runningId = runningTurns.get(eventThreadId);
                 if (!completedId.isBlank() && runningId != null && !completedId.equals(runningId)) return;
+                cancelExternalPhoneAction(eventThreadId);
+                externalPhoneAttempts.remove(eventThreadId);
                 if (pendingConsultation != null && pendingConsultation.localThread.equals(eventThreadId))
                     finishConsultation(pendingConsultation, "cancelled", t("원래 Codex 작업이 종료되어 Pro 문의를 취소했습니다."), null);
                 consultGrants.remove(eventThreadId);
@@ -2812,6 +2849,10 @@ public final class Engine {
                 try { connection.respond(id, ToolCatalog.result(error == null, error == null ? result.toString() : error.getMessage())); }
                 catch (IOException ignored) { }
             };
+            if (PhoneToolCatalog.CONFIRMED.contains(tool)) {
+                requestExternalPhoneAction(connection, requestThreadId, p.optString("turnId"), tool, args, toolReply);
+                return;
+            }
             if (tool.equals("mobile_delete")) {
                 String requestTurn = p.optString("turnId");
                 if (connection != rpc || requestTurn.isBlank() || !requestTurn.equals(runningTurns.get(requestThreadId)))
@@ -2846,9 +2887,103 @@ public final class Engine {
         }
     }
     private JSONObject executePhoneTool(String tool, JSONObject args) throws Exception {
+        if (tool.equals("mobile_phone_status"))
+            return ToolCatalog.result(true, PhoneUseService.status(context)
+                .put("externalIntegrations", ExternalPhoneActions.status(context)).toString());
+        if (externalPhoneAction != null)
+            throw new IOException(context.getString(R.string.phone_external_in_progress));
         if (tool.equals("mobile_phone_play_audio"))
             args = obj("contentUri", documents.audioUri(args.getString("path")).toString());
         return PhoneUseService.execute(context, tool, args);
+    }
+    boolean externalMicrophoneBusy() {
+        ExternalPhoneAction action = externalPhoneAction;
+        return action != null && action.plan.microphone();
+    }
+    void externalPhoneUiPaused(Ui requester) {
+        ExternalPhoneAction action = externalPhoneAction;
+        if (action != null && action.requester == requester) action.cancel();
+    }
+    void cancelExternalPhoneAction(String owner) {
+        ExternalPhoneAction action = externalPhoneAction;
+        if (action != null && (owner == null || action.owner.equals(owner))) action.cancel();
+    }
+    private void requireExternalPhoneScope(RpcClient connection, String owner, String turn, Ui requester, boolean microphone) throws IOException {
+        PhoneUseService.requireUnlocked(context);
+        if (connection == null || connection != rpc || connection.isClosed() || turn.isBlank()
+                || !turn.equals(runningTurns.get(owner)) || !owner.equals(threadId) || ui != requester)
+            throw new IOException(context.getString(R.string.phone_external_cancelled));
+        if (permissionMode.equals("read-only")) throw new IOException(t("현재 읽기 전용 모드입니다. 권한 설정을 변경해 주세요."));
+        if (requester == null || !requester.availableForPhoneAction(false))
+            throw new IOException(context.getString(R.string.phone_external_foreground));
+        if (microphone && (!requester.availableForPhoneAction(true) || VoiceInput.active() || !liveRemote.isBlank()))
+            throw new IOException(context.getString(R.string.phone_external_audio_busy));
+    }
+    private void requestExternalPhoneAction(RpcClient connection, String owner, String turn, String tool, JSONObject args, Reply reply) throws Exception {
+        Ui requester = ui;
+        requireExternalPhoneScope(connection, owner, turn, requester, false);
+        if (externalPhoneAction != null || (pendingApproval != null && !pendingApproval.decision.isDone()))
+            throw new IOException(context.getString(R.string.phone_external_in_progress));
+        ExternalPhoneActions.Plan plan = externalPhonePlanFactory.create(context, tool, args);
+        requireExternalPhoneScope(connection, owner, turn, requester, plan.microphone());
+        ExternalPhoneAttempts attempts = externalPhoneAttempts.get(owner);
+        if (attempts == null || !attempts.turn.equals(turn)) {
+            attempts = new ExternalPhoneAttempts(turn, new HashSet<>());
+            externalPhoneAttempts.put(owner, attempts);
+        }
+        if (!attempts.fingerprints.add(plan.fingerprint()))
+            throw new IOException(context.getString(R.string.phone_external_already_requested));
+        Approval approval = new Approval(plan.title(), plan.preview(), plan.confirmLabel());
+        ExternalPhoneAction action = new ExternalPhoneAction(owner, turn, connection, requester, plan, approval, new AtomicBoolean());
+        externalPhoneAction = action;
+        pendingApproval = approval;
+        ScheduledFuture<?> timeout = approvalTimer.schedule(action::cancel, 90, TimeUnit.SECONDS);
+        approval.decision.whenCompleteAsync((approved, error) -> {
+            timeout.cancel(false);
+            if (pendingApproval == approval) pendingApproval = null;
+            try {
+                if (error != null || !Boolean.TRUE.equals(approved) || action.cancelled.get())
+                    throw new IOException(context.getString(R.string.phone_external_cancelled));
+                requireExternalPhoneScope(connection, owner, turn, requester, plan.microphone());
+                if (plan.microphone()) event("notice", obj("message", context.getString(R.string.phone_external_listening)));
+                Thread worker = new Thread(() -> runExternalPhoneAction(action, reply), "confirmed-phone-action");
+                worker.setDaemon(true);
+                worker.start();
+            } catch (Exception failure) {
+                finishExternalPhoneAction(action, null, failure, reply);
+            }
+        }, io);
+        requester.approval(approval);
+    }
+    private void runExternalPhoneAction(ExternalPhoneAction action, Reply reply) {
+        JSONObject result = null;
+        Exception error = null;
+        try {
+            result = action.plan.operation().run(() -> action.cancelled.get() || action.connection.isClosed()
+                || !action.requester.availableForPhoneAction(action.plan.microphone()));
+        } catch (IOException failure) { error = failure; }
+        catch (Exception failure) { error = new IOException(context.getString(R.string.phone_external_failed)); }
+        JSONObject replyResult = result;
+        Exception replyError = error;
+        if (!io.isShutdown()) io.execute(() -> finishExternalPhoneAction(action, replyResult, replyError, reply));
+    }
+    private void finishExternalPhoneAction(ExternalPhoneAction action, JSONObject result, Throwable error, Reply reply) {
+        if (externalPhoneAction != action) return;
+        externalPhoneAction = null;
+        boolean stale = action.cancelled.get() || action.connection != rpc || action.connection.isClosed()
+            || !action.turn.equals(runningTurns.get(action.owner));
+        if (stale && action.plan.microphone()) {
+            result = null;
+            error = new IOException(context.getString(R.string.phone_external_cancelled));
+        }
+        if (result != null && stale) {
+            String status = result.optString("status");
+            if (status.equals("accepted") || status.equals("indeterminate"))
+                event("notice", obj("message", context.getString(status.equals("accepted")
+                    ? R.string.phone_external_mail_late_accepted : R.string.phone_external_mail_late_uncertain)));
+        }
+        reply.complete(result, error);
+        drainAgentConsents();
     }
     private void mutate(String operation, JSONObject args, boolean interactive, Reply reply) throws Exception {
         requireMutationPermission(operation);
@@ -3033,13 +3168,14 @@ public final class Engine {
             "inputSchema",obj("type","object","properties",obj("command",obj("type","string","maxLength",8000)),"required",array("command"),"additionalProperties",false)));
         for(int i=0;i<all.length();i++){
             JSONObject tool=all.getJSONObject(i);String name=tool.optString("name");
-            if(name.equals("mobile_consult_pro"))continue;
+            if(name.equals("mobile_consult_pro")||PhoneToolCatalog.CONFIRMED.contains(name))continue;
             if(mode.equals("read")&&!ToolCatalog.READ.contains(name)&&!PhoneToolCatalog.READ.contains(name))continue;
             out.put(mcp?obj("name",name,"description",tool.optString("description"),"inputSchema",tool.getJSONObject("inputSchema")):tool);
         }
         return out;
     }
     private void roomTool(JSONObject lease,String tool,JSONObject args,Reply reply) throws Exception {
+        if(PhoneToolCatalog.CONFIRMED.contains(tool))throw new IOException("This action requires a direct conversation with the user.");
         String mode=lease.optString("mode"),key=lease.optString("projectKey"),roomId=lease.optString("roomId");
         boolean read=ToolCatalog.READ.contains(tool)||PhoneToolCatalog.READ.contains(tool);
         if(mode.equals("chat")||(!read&&!mode.equals("write")))throw new IOException(t("이 에이전트에게 허용되지 않은 도구입니다."));

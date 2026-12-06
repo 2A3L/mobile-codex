@@ -16,7 +16,8 @@ final class InlineDictation {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
     private JSONObject request;
-    private String phase = "idle", partial = "";
+    private volatile String phase = "idle";
+    private String partial = "";
     private long started;
     private float level;
     private Runnable deadline;
@@ -28,6 +29,7 @@ final class InlineDictation {
         return obj("requestId", request.optString("receiptId"));
     }
     boolean waitingPermission() { return phase.equals("permission"); }
+    boolean busy() { return !phase.equals("idle"); }
     JSONObject snapshot() { return obj("phase", phase, "partial", partial, "level", level, "elapsedMs", started == 0 ? 0 : SystemClock.elapsedRealtime() - started); }
     private void emit() { events.accept(snapshot()); }
     void start() {

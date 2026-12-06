@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.provider.Settings;
 import android.os.*;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.webkit.*;
 import android.widget.ScrollView;
@@ -84,6 +85,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private InlineDictation dictation;
     private static final int MICROPHONE_PERMISSION = 82;
     private static final int LIVE_MICROPHONE_PERMISSION = 83;
+    private static final int MUSIC_MICROPHONE_PERMISSION = 84;
     private volatile boolean liveMicrophoneAllowed;
     private String livePermissionRequest;
     private boolean livePermissionReady;
@@ -91,7 +93,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private LiveAudioService liveAudioService;
     private ServiceConnection liveAudioConnection;
     private String liveAudioRequest;
-    private boolean loaded, foreground;
+    private boolean loaded;
+    private volatile boolean foreground;
     private AppUpdates updates;
     private AlertDialog approvalDialog;
     private String approvalId = "", exportId = "";
@@ -222,7 +225,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
     }
     @Override protected void onStart() { super.onStart(); syncLiveAudio(); if (loaded) engine.attach(this); engine.unobserve(this); }
     @Override protected void onResume() { super.onResume(); AppLanguage.configure(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
-    @Override protected void onPause() { foreground = false; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", false).commit(); if (dictation != null && !dictation.waitingPermission()) dictation.cancel(); super.onPause(); }
+    @Override protected void onPause() { foreground = false; if (engine != null) engine.externalPhoneUiPaused(this); getSharedPreferences("notifications", 0).edit().putBoolean("foreground", false).commit(); if (dictation != null && !dictation.waitingPermission()) dictation.cancel(); super.onPause(); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleNotificationIntent(intent); }
     private void handleNotificationIntent(Intent intent) {
         if (intent != null && UsageWidgetProvider.OPEN.equals(intent.getAction())) {
@@ -288,7 +291,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
             }
         } else if (code == MICROPHONE_PERMISSION) {
             if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) dictation.start(); else dictation.denied();
-        } else if (code == 41) event("notifications.changed", obj());
+        } else if (code == MUSIC_MICROPHONE_PERMISSION) engine.phoneStateChanged();
+        else if (code == 41) event("notifications.changed", obj());
     }
     private void resumeLivePermission() {
         if (!foreground || !livePermissionReady || livePermissionRequest == null) return;
@@ -409,6 +413,10 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private void respond(String id, JSONObject result, Throwable error) {
         event("response", obj("id", id, "result", result, "error", error == null ? null : error.getMessage()));
     }
+    @Override public boolean availableForPhoneAction(boolean microphone) {
+        return foreground && !AssistantIntegrationsSettings.editing() &&
+            (!microphone || (!liveMicrophoneAllowed && dictation != null && !dictation.busy()));
+    }
     @Override public void approval(Engine.Approval approval) {
         runOnUiThread(() -> {
             if (!foreground || isDestroyed() || isFinishing() || approval.decision.isDone() || approvalId.equals(approval.id)) return;
@@ -418,9 +426,12 @@ public final class MainActivity extends Activity implements Engine.Ui {
             text.setText(approval.message); text.setTextIsSelectable(true); text.setTextSize(14); text.setPadding(space12, space8, space12, space8);
             ScrollView scroll = new ScrollView(this); scroll.addView(text);
             approvalDialog = new AlertDialog.Builder(this).setTitle(approval.title).setView(scroll)
-                .setPositiveButton(t("적용"), (dialog, which) -> approval.decision.complete(true))
+                .setPositiveButton(approval.confirmLabel == null ? t("적용") : approval.confirmLabel,
+                    (dialog, which) -> approval.decision.complete(true))
                 .setNegativeButton(t("취소"), (dialog, which) -> approval.decision.complete(false))
                 .setOnCancelListener(dialog -> approval.decision.complete(false)).create();
+            if (approval.confirmLabel != null && approvalDialog.getWindow() != null)
+                approvalDialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             approvalDialog.setOnDismissListener(dialog -> approvalId = "");
             approvalDialog.show();
             approval.decision.whenComplete((result, error) -> runOnUiThread(() -> {
@@ -635,6 +646,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 }
                 if (action.equals("live.microphone")) {
                     runOnUiThread(() -> {
+                        if (engine.externalMicrophoneBusy()) { respond(id, null, new IllegalStateException(getString(R.string.phone_external_in_progress))); return; }
                         if (!foreground || livePermissionRequest != null || liveAudioConnection != null || liveMicrophoneAllowed || LiveAudioService.active() != null) { respond(id, null, new IllegalStateException(t("음성 연결을 시작할 수 없습니다."))); return; }
                         liveAudioKey = parameters.optString("key");
                         boolean microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
@@ -762,7 +774,9 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     runOnUiThread(() -> { if (action.equals("voice.stop")) dictation.stop(); else dictation.cancel(); respond(id, dictation.snapshot(), null); }); return;
                 }
                 if (action.equals("voice.start")) {
-                    runOnUiThread(() -> { try { JSONObject result = dictation.prepare(parameters);
+                    runOnUiThread(() -> { try {
+                        if (engine.externalMicrophoneBusy()) throw new IllegalStateException(getString(R.string.phone_external_in_progress));
+                        JSONObject result = dictation.prepare(parameters);
                         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) dictation.start();
                         else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE_PERMISSION);
                         respond(id, result, null); } catch (Exception e) { respond(id, null, e); } }); return;
@@ -780,6 +794,18 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     runOnUiThread(() -> {
                         try { startActivity(PhoneIntegrations.nowPlayingSettingsIntent()); respond(id, obj("ok", true), null); }
                         catch (Exception e) { respond(id, null, e); }
+                    }); return;
+                }
+                if (action.equals("ui.configureMail") || action.equals("ui.configureMusic") || action.equals("ui.musicMicrophonePermission")) {
+                    runOnUiThread(() -> {
+                        try {
+                            if (!availableForPhoneAction(false)) throw new IllegalStateException(getString(R.string.phone_external_foreground));
+                            if (action.equals("ui.configureMail")) AssistantIntegrationsSettings.showMail(MainActivity.this, engine::phoneStateChanged);
+                            else if (action.equals("ui.configureMusic")) AssistantIntegrationsSettings.showMusic(MainActivity.this, engine::phoneStateChanged);
+                            else if (!ExternalPhoneActions.microphoneGranted(MainActivity.this))
+                                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MUSIC_MICROPHONE_PERMISSION);
+                            respond(id, obj("ok", true), null);
+                        } catch (Exception e) { respond(id, null, e); }
                     }); return;
                 }
                 if (action.equals("ui.phoneEnable")) {

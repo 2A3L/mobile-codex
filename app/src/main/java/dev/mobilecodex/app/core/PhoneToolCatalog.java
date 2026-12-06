@@ -7,11 +7,15 @@ import static dev.mobilecodex.app.core.Json.*;
 
 public final class PhoneToolCatalog {
     private PhoneToolCatalog() {}
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
     public static final Set<String> READ = Set.of("mobile_phone_status", "mobile_phone_apps", "mobile_phone_screen", "mobile_phone_now_playing");
     public static final Set<String> ACTIONS = Set.of("mobile_phone_action", "mobile_phone_compose_email", "mobile_phone_play_audio", "mobile_phone_open_music");
+    public static final Set<String> CONFIRMED = Set.of("mobile_phone_send_email", "mobile_phone_recognize_music");
     public static boolean contains(String name) { return READ.contains(name) || ACTIONS.contains(name); }
     public static void append(JSONArray tools) {
+        tools.put(tool("mobile_phone_send_email", "Send one plain-text email from the SMTP account configured by the user. The user sees a native confirmation with the full message before sending. An accepted message was queued by SMTP. If the result is indeterminate, never retry automatically.", obj(
+            "recipient", str("One exact recipient email address"), "subject", str("Email subject"), "body", str("Plain-text email body")), "recipient", "subject", "body"));
+        tools.put(tool("mobile_phone_recognize_music", "Identify audible music from a short microphone sample using the user's configured AudD service. Android shows a native confirmation before capture and upload. Check mobile_phone_now_playing first for music playing on this phone.", obj()));
         tools.put(tool("mobile_phone_now_playing", "Identify the track currently playing on Android from active media-session metadata. The user must grant media notification access. Empty metadata means the track could not be identified.", obj()));
         tools.put(tool("mobile_phone_compose_email", "Open a prefilled draft in an installed email app on Android. This creates the draft; verify it on screen before making any claim about sending.",
             obj("recipient", str("Recipient email address"), "subject", str("Email subject"), "body", str("Plain-text email body")), "recipient", "subject", "body"));
@@ -39,7 +43,8 @@ public final class PhoneToolCatalog {
             "inputSchema", obj("type", "object", "properties", properties, "required", new JSONArray(java.util.Arrays.asList(required)), "additionalProperties", false));
     }
     public static final String INSTRUCTIONS = " You are running on Android. For a request to open a phone app, type, tap, play a WhatsApp audio shown on screen, or use a phone feature, use mobile_phone_* tools directly. Do not suggest SSH or Termux as setup for Android controls. Use network shell tools only for a requested network or terminal task. " +
-        "For a song currently playing use mobile_phone_now_playing; for an email use mobile_phone_compose_email with the requested content, then verify the email app. A draft is not a sent email. Use mobile_phone_play_audio for a permitted audio file and mobile_phone_open_music for a music app. " +
+        "For music playing on this phone first try mobile_phone_now_playing. When the user asks you to identify audible music and metadata is unavailable, use mobile_phone_recognize_music if AudD is configured. " +
+        "For an explicit send request, provide the exact recipient, subject and body to mobile_phone_send_email if SMTP is configured. The native confirmation is mandatory; do not attempt to approve it yourself or automatically retry a declined or indeterminate send. For a draft, or if the user has not set up SMTP, use mobile_phone_compose_email and report it as a draft. Use mobile_phone_play_audio for a permitted audio file and mobile_phone_open_music for a music app. " +
         "Use mobile_phone_status first. Only the user can enable Accessibility access and phone control in Settings > Tools; never automate granting yourself permissions or enabling control. " +
         "Read mobile_phone_screen before acting. Prefer node ids and always supply the latest snapshotId for screen-targeted actions. " +
         "When floatingChatOpen or voiceInputActive is true, the user is composing an instruction. Do not retry screen reads or actions; wait for their next instruction or for them to collapse the panel. " +

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_external_music_title">Identificar música</string>
+    <string name="phone_external_music_preview">Se grabarán hasta 10 segundos con el micrófono y se enviará el audio a AudD para identificar la canción. La grabación puede incluir voces cercanas. La consulta puede consumir saldo o generar un cargo en AudD.</string>
+    <string name="phone_external_music_confirm">Grabar e identificar</string>
+    <string name="phone_external_mail_title">Enviar correo</string>
+    <string name="phone_external_mail_preview">De %1$s\nServidor %2$s:%3$d\nPara %4$s\nAsunto %5$s\n\n%6$s</string>
+    <string name="phone_external_mail_confirm">Enviar correo</string>
+    <string name="phone_external_invalid_request">La solicitud de la integración no es válida.</string>
+    <string name="phone_external_music_setup">Configura AudD en Ajustes → Herramientas para identificar música con el micrófono.</string>
+    <string name="phone_external_microphone_setup">Habilita el micrófono en Ajustes → Herramientas para identificar música.</string>
+    <string name="phone_external_mail_setup">Configura una cuenta SMTP en Ajustes → Herramientas para enviar correo.</string>
+    <string name="phone_external_settings_changed">La configuración cambió. Solicita una nueva confirmación.</string>
+    <string name="phone_external_foreground">Mantén este chat abierto en Mobile Codex para confirmar la acción.</string>
+    <string name="phone_external_settings_secure">Cierra manualmente el diálogo de credenciales antes de usar el control del teléfono.</string>
+    <string name="phone_external_in_progress">Ya hay una acción del teléfono en curso o pendiente de confirmación.</string>
+    <string name="phone_external_already_requested">Esta operación ya se pidió en el mismo turno. Revisa el resultado anterior antes de reintentar.</string>
+    <string name="phone_external_cancelled">La acción del teléfono se canceló antes de finalizar.</string>
+    <string name="phone_external_audio_busy">Detén el dictado o la conversación de voz antes de identificar música.</string>
+    <string name="phone_external_listening">Escuchando música durante un máximo de 10 segundos.</string>
+    <string name="phone_external_failed">La integración del teléfono no pudo completar la solicitud.</string>
+    <string name="phone_external_mail_late_accepted">El servidor de correo aceptó el mensaje.</string>
+    <string name="phone_external_mail_late_uncertain">El servidor de correo pudo haber recibido el mensaje. Revisa los enviados antes de volver a intentarlo.</string>
+</resources>
