@@ -1,5 +1,6 @@
 package dev.mobilecodex.app;
 
+import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -16,9 +17,12 @@ import android.widget.TextView;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** Displays a single voice turn over the previous app without taking focus. */
 final class AssistantResultPanel implements Engine.Ui {
+    private static final long CONTROL_PROMPT_TIMEOUT_MS = 25000;
     private final PhoneUseService service;
     private final Engine engine;
     private final WindowManager windows;
@@ -29,6 +33,8 @@ final class AssistantResultPanel implements Engine.Ui {
     private LinearLayout card;
     private TextView title, body, read;
     private ScrollView scroll;
+    private AlertDialog controlDialog;
+    private BooleanSupplier controlClaim;
 
     AssistantResultPanel(PhoneUseService service, Engine engine) {
         this.service = service;
@@ -38,6 +44,7 @@ final class AssistantResultPanel implements Engine.Ui {
     }
 
     void begin(String id) {
+        cancelControl();
         speech.stop();
         requestId = id;
         text = "";
@@ -50,11 +57,17 @@ final class AssistantResultPanel implements Engine.Ui {
 
     void listening(boolean active) {
         listening = active;
-        if (active) speech.stop();
+        if (active) {
+            cancelControl();
+            speech.stop();
+        }
         render();
     }
     void voiceInputChanged() {
-        if (VoiceInput.active()) speech.stop();
+        if (VoiceInput.active()) {
+            cancelControl();
+            speech.stop();
+        }
         render();
     }
 
@@ -67,6 +80,7 @@ final class AssistantResultPanel implements Engine.Ui {
 
     void lock() {
         dismissed = true;
+        cancelControl();
         speech.stop();
         remove();
     }
@@ -91,6 +105,7 @@ final class AssistantResultPanel implements Engine.Ui {
 
     void finish(String id, String reply, String error) {
         if (!waiting || !requestId.equals(id)) return;
+        cancelControl();
         waiting = false;
         hiddenForControl = false;
         engine.unobserve(this);
@@ -98,6 +113,56 @@ final class AssistantResultPanel implements Engine.Ui {
         if (text.isBlank()) text = service.getString(R.string.assistant_empty_result);
         render();
         if (canPresent()) speech.speak(text);
+    }
+
+    void requestControl(String id, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
+        if (!waiting || !requestId.equals(id) || !canPresent() || controlDialog != null) {
+            finished.accept(false);
+            return;
+        }
+        boolean[] granted = {false};
+        AlertDialog dialog = PhoneUseService.controlConsent(service, () -> {
+            if (controlClaim != claimApproval || !waiting || !requestId.equals(id) || !canPresent()) return;
+            try {
+                granted[0] = service.enableFromUi(claimApproval);
+            } catch (Exception failure) {
+                android.widget.Toast.makeText(service, failure.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            }
+        }, () -> {}).create();
+        Runnable timeout = dialog::dismiss;
+        dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
+        dialog.setOnDismissListener(ignored -> {
+            main.removeCallbacks(timeout);
+            if (controlDialog == dialog) {
+                controlDialog = null;
+                controlClaim = null;
+            }
+            finished.accept(granted[0]);
+        });
+        controlDialog = dialog;
+        controlClaim = claimApproval;
+        try {
+            dialog.show();
+            main.postDelayed(timeout, CONTROL_PROMPT_TIMEOUT_MS);
+        } catch (WindowManager.BadTokenException unavailable) {
+            dialog.setOnDismissListener(null);
+            controlDialog = null;
+            controlClaim = null;
+            finished.accept(false);
+        }
+    }
+
+    void cancelControl(String id) {
+        if (requestId.equals(id)) cancelControl();
+    }
+
+    void cancelControl() {
+        controlClaim = null;
+        if (controlDialog != null) {
+            AlertDialog dialog = controlDialog;
+            controlDialog = null;
+            dialog.dismiss();
+        }
     }
 
     @Override public void event(String name, JSONObject data) {

@@ -21,6 +21,8 @@ import org.json.JSONObject;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import dev.mobilecodex.app.core.PhoneControlGate;
 import dev.mobilecodex.app.core.ToolCatalog;
 import static dev.mobilecodex.app.core.Json.*;
@@ -78,6 +80,20 @@ public final class PhoneUseService extends AccessibilityService {
         PhoneUseService service = instance;
         if (service != null && service.assistantResult != null) service.assistantResult.finish(requestId, "", error);
     }
+    static void requestAssistantControl(String requestId, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
+        PhoneUseService service = instance;
+        if (service == null) { finished.accept(false); return; }
+        service.main.post(() -> {
+            if (service != instance || service.assistantResult == null) finished.accept(false);
+            else service.assistantResult.requestControl(requestId, claimApproval, finished);
+        });
+    }
+    static void cancelAssistantControl(String requestId) {
+        PhoneUseService service = instance;
+        if (service != null) service.main.post(() -> {
+            if (service.assistantResult != null) service.assistantResult.cancelControl(requestId);
+        });
+    }
     private void closeAssistantResult() {
         if (assistantResult == null) return;
         assistantResult.close();
@@ -117,22 +133,33 @@ public final class PhoneUseService extends AccessibilityService {
     static void enableFromUi() throws Exception {
         PhoneUseService service = instance;
         if (service == null) throw new IOException(t("Android 접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 켜 주세요."));
+        service.enableFromUi(() -> true);
+    }
+    synchronized boolean enableFromUi(BooleanSupplier claimApproval) throws Exception {
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("Main thread required");
-        service.requireUnlocked();
-        service.showStopButton();
-        service.invalidate(); service.gate.enable(); service.changed();
+        if (instance != this) return false;
+        requireUnlocked();
+        if (!claimApproval.getAsBoolean()) return false;
+        showStopButton();
+        invalidate(); gate.enable(); changed();
+        return true;
     }
     /** Revocation is synchronous even if Engine's serial I/O queue is occupied. */
     static void stopControl() {
         PhoneUseService service = instance;
         if (service == null) return;
-        service.gate.stop();
-        if (service.getApplication() instanceof MobileCodexApp app) app.engine().cancelExternalPhoneAction(null);
+        Engine engine = service.getApplication() instanceof MobileCodexApp app ? app.engine() : null;
+        synchronized (service) {
+            if (engine != null) engine.cancelAssistantControl();
+            service.gate.stop();
+        }
+        if (engine != null) engine.cancelExternalPhoneAction(null);
         for (CompletableFuture<JSONObject> future : service.pending)
             future.completeExceptionally(new IOException(t("휴대폰 제어가 중지되었습니다.")));
         Runnable cleanup = () -> {
             // A delayed cleanup from an earlier stop must not remove a newly enabled stop button.
             if (service.gate.enabled()) return;
+            if (service.assistantResult != null) service.assistantResult.cancelControl();
             service.invalidate(); service.removeStopButton(); service.changed();
         };
         if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else service.main.post(cleanup);
