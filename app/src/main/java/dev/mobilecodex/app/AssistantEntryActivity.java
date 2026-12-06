@@ -21,6 +21,7 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.UUID;
 
 import static dev.mobilecodex.app.core.Json.obj;
 
@@ -30,8 +31,8 @@ public final class AssistantEntryActivity extends Activity {
     private InlineDictation dictation;
     private Engine engine;
     private JSONObject destination, outgoing;
-    private String transcript = "", outgoingAction;
-    private boolean resumed, requested, askingPermission;
+    private String transcript = "";
+    private boolean resumed, requested, askingPermission, resultPaused;
     private TextView status, words, control, keyboard;
     private VoiceMeter meter;
 
@@ -44,8 +45,9 @@ public final class AssistantEntryActivity extends Activity {
         engine = ((MobileCodexApp) getApplication()).engine();
         buildPanel();
         PhoneUseService.collapseFloatingForAssistant();
+        pauseResult();
         dictation = new InlineDictation(this, this::showRecognition, this::voiceEnded);
-        engine.handle("state", obj(), (value, error) -> runOnUiThread(() -> {
+        engine.assistantDestination((value, error) -> runOnUiThread(() -> {
             if (isFinishing()) return;
             if (error != null) {
                 dictation.cancel();
@@ -96,6 +98,7 @@ public final class AssistantEntryActivity extends Activity {
             return;
         }
         try {
+            pauseResult();
             dictation.prepare(obj("scope", "assistant"));
             engine.restoreAccount();
             dictation.start();
@@ -143,14 +146,10 @@ public final class AssistantEntryActivity extends Activity {
     private void sendWhenReady() {
         if (destination == null || transcript.isBlank() || !resumed || !hasWindowFocus() || isFinishing()) return;
         JSONObject workspace = destination.optJSONObject("workspace");
-        outgoing = obj("text", transcript, "expectedThreadId", destination.optString("threadId"),
-            "workspaceKey", workspace == null ? "" : workspace.optString("key"), "expectedTurnId", destination.optString("turnId"));
-        outgoingAction = destination.optBoolean("busy") ? "chat.steer" : "chat.send";
+        outgoing = obj("requestId", UUID.randomUUID().toString(), "text", transcript, "expectedThreadId", destination.optString("threadId"),
+            "workspaceKey", workspace == null ? "" : workspace.optString("key"), "expectedTurnId", destination.optString("turnId"),
+            "assistantAccountKey", destination.optString("assistantAccountKey"));
         transcript = "";
-        try {
-            PhoneUseService.showFloatingChat(false);
-            PhoneUseService.collapseFloatingForAssistant();
-        } catch (Exception ignored) { /* Chat responses remain available from the app. */ }
         finish();
     }
 
@@ -166,14 +165,38 @@ public final class AssistantEntryActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
+        if (!askingPermission || isFinishing()) resumeResult();
         JSONObject args = outgoing;
         outgoing = null;
         if (args != null && unlocked()) {
-            engine.handle(outgoingAction, args, (value, error) -> {
-                if (error != null) runOnUiThread(() -> Toast.makeText(getApplicationContext(),
-                    error.getMessage(), Toast.LENGTH_LONG).show());
+            String requestId = args.optString("requestId");
+            boolean panel = PhoneUseService.beginAssistantResult(requestId);
+            engine.sendFromAssistant(args, (value, error) -> {
+                if (error != null) runOnUiThread(() -> {
+                    String message = error.getMessage();
+                    if (message == null || message.isBlank()) message = getString(R.string.assistant_empty_result);
+                    if (panel) PhoneUseService.failAssistantResult(requestId, message);
+                    else Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show();
+                });
             });
         }
+    }
+
+    @Override protected void onDestroy() {
+        resumeResult();
+        super.onDestroy();
+    }
+
+    private void pauseResult() {
+        if (resultPaused) return;
+        resultPaused = true;
+        PhoneUseService.assistantListening(true);
+    }
+
+    private void resumeResult() {
+        if (!resultPaused) return;
+        resultPaused = false;
+        PhoneUseService.assistantListening(false);
     }
 
     private void showError(String message) {

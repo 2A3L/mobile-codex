@@ -7,4 +7,7 @@
     <string name="assistant_cancel">Cancel voice request</string>
     <string name="assistant_enable_control">Allow phone control</string>
     <string name="assistant_write">Type instead</string>
+    <string name="assistant_read_result">Read aloud</string>
+    <string name="assistant_close_result">Close assistant response</string>
+    <string name="assistant_empty_result">The request ended without a response.</string>
 </resources>

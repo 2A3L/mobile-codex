@@ -72,7 +72,8 @@ public class AssistantEntryActivityTest {
         engine.setTestTransport((method, params) -> switch (method) {
             case "thread/start" -> obj("thread", obj("id", "assistant-thread"));
             case "turn/start" -> {
-                turns.add(params.getJSONArray("input").getJSONObject(0).getString("text"));
+                var input = params.getJSONArray("input");
+                turns.add(input.getJSONObject(input.length() - 1).getString("text"));
                 yield obj("turn", obj("id", "assistant-turn"));
             }
             default -> throw new AssertionError(method);

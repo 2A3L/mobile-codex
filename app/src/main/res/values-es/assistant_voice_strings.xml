@@ -7,4 +7,7 @@
     <string name="assistant_cancel">Cancelar petición de voz</string>
     <string name="assistant_enable_control">Permitir control del teléfono</string>
     <string name="assistant_write">Escribir</string>
+    <string name="assistant_read_result">Leer</string>
+    <string name="assistant_close_result">Cerrar respuesta del asistente</string>
+    <string name="assistant_empty_result">La petición terminó sin respuesta.</string>
 </resources>

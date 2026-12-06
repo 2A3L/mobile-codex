@@ -35,6 +35,12 @@ public final class PhoneUseService extends AccessibilityService {
     private PhoneScreen screen;
     private Button stopButton;
     private FloatingChat floatingChat;
+    private AssistantResultPanel assistantResult;
+    private final BroadcastReceiver assistantScreenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (assistantResult != null) assistantResult.lock();
+        }
+    };
 
     static JSONObject status(Context context) {
         PhoneUseService service = instance;
@@ -42,14 +48,49 @@ public final class PhoneUseService extends AccessibilityService {
         return obj("connected", connected, "enabled", enabled, "floating", connected && service.floatingChat != null && service.floatingChat.visible(), "floatingChatOpen", connected && service.floatingChat != null && service.floatingChat.editing(), "voiceInputActive", VoiceInput.active(), "screenshotsSupported", Build.VERSION.SDK_INT >= 30,
             "status", enabled ? t("휴대폰 제어 켜짐") : connected ? t("접근성 연결됨 · 제어 꺼짐") : t("접근성 권한 필요"));
     }
-    static void closeFloatingForUpdate() { PhoneUseService service = instance; if (service != null && service.floatingChat != null) service.floatingChat.close(); }
+    static void closeFloatingForUpdate() {
+        PhoneUseService service = instance;
+        if (service == null) return;
+        if (service.floatingChat != null) service.floatingChat.close();
+        service.closeAssistantResult();
+    }
     static void collapseFloatingForAssistant() {
         PhoneUseService service = instance;
         if (service != null && service.floatingChat != null) service.floatingChat.collapseForAction();
     }
+    static void assistantListening(boolean active) {
+        PhoneUseService service = instance;
+        if (service != null && service.assistantResult != null) service.assistantResult.listening(active);
+    }
+    static boolean beginAssistantResult(String requestId) {
+        PhoneUseService service = instance;
+        if (service == null) return false;
+        if (service.assistantResult == null) {
+            Engine engine = ((MobileCodexApp) service.getApplication()).engine();
+            androidx.core.content.ContextCompat.registerReceiver(service, service.assistantScreenOff,
+                new IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+            service.assistantResult = new AssistantResultPanel(service, engine);
+        }
+        service.assistantResult.begin(requestId);
+        return true;
+    }
+    static void failAssistantResult(String requestId, String error) {
+        PhoneUseService service = instance;
+        if (service != null && service.assistantResult != null) service.assistantResult.finish(requestId, "", error);
+    }
+    private void closeAssistantResult() {
+        if (assistantResult == null) return;
+        assistantResult.close();
+        assistantResult = null;
+        unregisterReceiver(assistantScreenOff);
+    }
     static void voiceInputChanged() {
         PhoneUseService service = instance;
-        if (service != null) { service.invalidate(); if (service.floatingChat != null) service.floatingChat.voiceChanged(); service.changed(); }
+        if (service == null) return;
+        service.invalidate();
+        if (service.floatingChat != null) service.floatingChat.voiceChanged();
+        if (service.assistantResult != null) service.assistantResult.voiceInputChanged();
+        service.changed();
     }
     static void showFloatingChat(boolean expanded) throws Exception {
         PhoneUseService service = instance;
@@ -133,6 +174,7 @@ public final class PhoneUseService extends AccessibilityService {
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
         gate.stop(); for (CompletableFuture<JSONObject> future : pending) future.completeExceptionally(new IOException(t("접근성 연결이 끊어졌습니다.")));
+        closeAssistantResult();
         invalidate(); removeStopButton(); if (floatingChat != null) { floatingChat.close(); floatingChat = null; } if (instance == this) instance = null; changed();
     }
     private void changed() {
@@ -215,6 +257,9 @@ public final class PhoneUseService extends AccessibilityService {
             try {
                 if (future.isDone()) return;
                 service.gate.check(ticket); service.requireUnlocked();
+                if (service.assistantResult != null &&
+                    (tool.equals("mobile_phone_screen") || tool.equals("mobile_phone_action")))
+                    service.assistantResult.hideWhileActing();
                 switch (tool) {
                     case "mobile_phone_apps" -> service.success(future, ticket, service.apps());
                     case "mobile_phone_screen" -> service.observe(args, ticket, future);
@@ -260,6 +305,8 @@ public final class PhoneUseService extends AccessibilityService {
         PhoneScreen captured = screen;
         Rect overlay = stopBounds();
         Rect chat = floatingChat == null ? new Rect() : floatingChat.bounds(); captured.data.put("floatingChatBounds", array(chat.left, chat.top, chat.right, chat.bottom));
+        Rect reply = assistantResult == null ? new Rect() : assistantResult.bounds();
+        captured.data.put("assistantResultBounds", array(reply.left, reply.top, reply.right, reply.bottom));
         captured.data.put("stopButtonBounds", array(overlay.left, overlay.top, overlay.right, overlay.bottom));
         if (!args.optBoolean("screenshot", true)) { success(future, ticket, captured.data); return; }
         if (Build.VERSION.SDK_INT < 30 || captured.passwordVisible) {
@@ -348,6 +395,8 @@ public final class PhoneUseService extends AccessibilityService {
         Rect chat = floatingChat == null ? new Rect() : floatingChat.bounds();
         Rect gestureBounds = new Rect((int)Math.min(x, endX), (int)Math.min(y, endY), (int)Math.max(x, endX) + 1, (int)Math.max(y, endY) + 1);
         if (Rect.intersects(chat, gestureBounds)) throw new IOException(t("플로팅 대화창은 사용자가 직접 조작합니다. 다른 영역을 선택해 주세요."));
+        if (assistantResult != null && Rect.intersects(assistantResult.bounds(), gestureBounds))
+            throw new IOException("The assistant response covers that location. Use an accessibility node or wait for the user to close the card.");
         // Never let an agent hide or activate its own emergency stop control.
         if (Rect.intersects(overlay, new Rect((int)Math.min(x, endX), (int)Math.min(y, endY), (int)Math.max(x, endX) + 1, (int)Math.max(y, endY) + 1)))
             throw new IOException(t("중지 버튼 영역은 직접 조작할 수 없습니다."));
