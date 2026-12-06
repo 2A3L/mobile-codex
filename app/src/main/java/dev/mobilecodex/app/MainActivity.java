@@ -782,7 +782,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         respond(id, result, null); } catch (Exception e) { respond(id, null, e); } }); return;
                 }
                 if (action.equals("ui.floatingChat")) {
-                    runOnUiThread(() -> { try { PhoneUseService.showFloatingChat(); respond(id, obj("ok", true), null); } catch (Exception e) { respond(id, null, e); } }); return;
+                    runOnUiThread(() -> { try { PhoneUseService.showFloatingChat(false); respond(id, obj("ok", true), null); } catch (Exception e) { respond(id, null, e); } }); return;
                 }
                 if (action.equals("ui.phoneSettings")) {
                     runOnUiThread(() -> {
@@ -813,13 +813,11 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         if (!PhoneUseService.status(MainActivity.this).optBoolean("connected")) {
                             respond(id, null, new IllegalStateException(t("접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 켜 주세요."))); return;
                         }
-                        new AlertDialog.Builder(MainActivity.this).setTitle(t("휴대폰 제어 켜기"))
-                            .setMessage(t("Codex가 요청을 수행하면서 다른 앱의 화면 내용과 스크린샷을 AI 서비스로 전송하고 탭·입력·스크롤할 수 있습니다. 화면 정보는 Codex 대화 기록에 남을 수 있습니다. 화면 위의 중지 버튼이나 앱 설정에서 언제든 끌 수 있습니다."))
-                            .setPositiveButton(t("동의하고 켜기"), (dialog, which) -> {
+                        PhoneUseService.controlConsent(MainActivity.this,
+                            () -> {
                                 try { PhoneUseService.enableFromUi(); respond(id, PhoneUseService.status(MainActivity.this), null); }
                                 catch (Exception e) { respond(id, null, e); }
-                            }).setNegativeButton(t("취소"), (dialog, which) -> respond(id, obj("cancelled", true), null))
-                            .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
+                            }, () -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
                 }
                 if (action.equals("ui.locale")) {

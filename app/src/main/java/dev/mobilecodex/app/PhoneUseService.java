@@ -3,6 +3,7 @@ package dev.mobilecodex.app;
 import static dev.mobilecodex.app.core.Texts.t;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.*;
 import android.content.pm.ResolveInfo;
@@ -46,18 +47,28 @@ public final class PhoneUseService extends AccessibilityService {
         PhoneUseService service = instance;
         if (service != null) { service.invalidate(); if (service.floatingChat != null) service.floatingChat.voiceChanged(); service.changed(); }
     }
-    static void showFloatingChat() throws Exception {
+    static void showFloatingChat(boolean expanded) throws Exception {
         PhoneUseService service = instance;
         if (service == null) throw new IOException(t("접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 연결해 주세요."));
         service.requireUnlocked();
-        if (service.floatingChat == null) service.floatingChat = new FloatingChat(service, ((MobileCodexApp) service.getApplication()).engine());
-        service.floatingChat.show(); service.changed();
+        Engine engine = ((MobileCodexApp) service.getApplication()).engine();
+        if (service.floatingChat == null) service.floatingChat = new FloatingChat(service, engine);
+        service.floatingChat.show(expanded);
+        engine.restoreAccount();
+        service.changed();
     }
     static Intent settingsIntent(Context context) {
         // Service-detail actions are not part of the public SDK; use the supported settings entry.
         return new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
     }
-    /** Only called from the trusted, local settings UI; never exposed as a model tool. */
+    static AlertDialog.Builder controlConsent(Context context, Runnable agree, Runnable cancel) {
+        return new AlertDialog.Builder(context).setTitle(t("휴대폰 제어 켜기"))
+            .setMessage(t("Codex가 요청을 수행하면서 다른 앱의 화면 내용과 스크린샷을 AI 서비스로 전송하고 탭·입력·스크롤할 수 있습니다. 화면 정보는 Codex 대화 기록에 남을 수 있습니다. 화면 위의 중지 버튼이나 앱 설정에서 언제든 끌 수 있습니다."))
+            .setPositiveButton(t("동의하고 켜기"), (dialog, which) -> agree.run())
+            .setNegativeButton(t("취소"), (dialog, which) -> cancel.run())
+            .setOnCancelListener(dialog -> cancel.run());
+    }
+    /** Only called after local user consent; never exposed as a model tool. */
     static void enableFromUi() throws Exception {
         PhoneUseService service = instance;
         if (service == null) throw new IOException(t("Android 접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 켜 주세요."));
@@ -83,12 +94,35 @@ public final class PhoneUseService extends AccessibilityService {
     }
     @Override protected void onServiceConnected() { instance = this; gate.stop(); changed(); }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (!gate.enabled()) return;
-        // Only invalidate references; event contents are neither recorded nor sent to the model.
-        int type = event.getEventType();
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-            type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
-            type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) invalidate();
+        if (!gate.enabled() || screen == null) return;
+        int sourceWindow = event.getWindowId();
+        boolean targetOrUnknown = sourceWindow == screen.windowId || sourceWindow < 0;
+        switch (event.getEventType()) {
+            case AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                if (targetOrUnknown) invalidate();
+                else if (!screen.coordinateTargetsChanged && !isOwnOverlayWindow(sourceWindow))
+                    screen.coordinateTargetsChanged = true;
+            }
+            case AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                // The assistant updates its own overlays while a tool is running.
+                if (targetOrUnknown || !isOwnOverlayWindow(sourceWindow)) invalidate();
+            }
+        }
+    }
+    private boolean isOwnOverlayWindow(int id) {
+        boolean own = false;
+        for (AccessibilityWindowInfo window : getWindows()) {
+            try {
+                if (window.getId() != id || window.getType() != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root != null) {
+                    try { own = getPackageName().equals(PhoneScreen.value(root.getPackageName())); }
+                    finally { root.recycle(); }
+                }
+            } finally { window.recycle(); }
+        }
+        return own;
     }
     @Override public void onInterrupt() { stopControl(); }
     @Override public boolean onUnbind(Intent intent) { disconnect(); return super.onUnbind(intent); }
@@ -238,7 +272,8 @@ public final class PhoneUseService extends AccessibilityService {
                 try {
                     if (future.isDone()) return;
                     gate.check(ticket); requireUnlocked(); requireAutomationView();
-                    if (screen != captured || revision != captured.revision) throw new IOException(t("캡처 중 화면이 변경되었습니다. 화면을 다시 읽어 주세요."));
+                    if (screen != captured || revision != captured.revision || captured.coordinateTargetsChanged)
+                        throw new IOException(t("캡처 중 화면이 변경되었습니다. 화면을 다시 읽어 주세요."));
                     hardware = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
                     if (hardware == null) throw new IOException(t("화면 이미지 변환에 실패했습니다."));
                     bitmap = hardware.copy(Bitmap.Config.ARGB_8888, false);
@@ -300,6 +335,8 @@ public final class PhoneUseService extends AccessibilityService {
             success(future, ticket, obj("accepted", accepted, "action", action, "verify", "mobile_phone_screen")); return;
         }
         if (!Set.of("tap", "long_press", "swipe").contains(action)) throw new IOException(t("이 작업에는 화면 요소 nodeId가 필요합니다."));
+        if (screen.coordinateTargetsChanged)
+            throw new IOException(t("화면이 바뀌었거나 오래된 좌표입니다. mobile_phone_screen으로 다시 확인해 주세요."));
         float x = PhoneScreen.coordinate(args, "x", screen.width), y = PhoneScreen.coordinate(args, "y", screen.height);
         float endX = action.equals("swipe") ? PhoneScreen.coordinate(args, "endX", screen.width) : x;
         float endY = action.equals("swipe") ? PhoneScreen.coordinate(args, "endY", screen.height) : y;

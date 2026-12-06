@@ -20,8 +20,18 @@ public class FloatingChatTest {
     private Object get(String field)throws Exception{Field f=FloatingChat.class.getDeclaredField(field);f.setAccessible(true);return f.get(chat);}
     private void expand()throws Exception{Method m=FloatingChat.class.getDeclaredMethod("setExpanded",boolean.class);m.setAccessible(true);m.invoke(chat,true);}
     private void drain()throws Exception{engine.io.submit(()->{}).get(5,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();}
-    @Before public void setup()throws Exception{service=Robolectric.buildService(PhoneUseService.class).create().get();engine=new Engine(RuntimeEnvironment.getApplication());chat=new FloatingChat(service,engine);chat.show();drain();}
+    @Before public void setup()throws Exception{service=Robolectric.buildService(PhoneUseService.class).create().get();engine=new Engine(RuntimeEnvironment.getApplication());chat=new FloatingChat(service,engine);chat.show(false);drain();}
     @After public void cleanup(){VoiceInput.release(service,"floating-test");chat.close();engine.io.shutdownNow();service.onDestroy();}
+    @Test public void assistOpensAnExpandedPanelWithoutStartingDictation() throws Exception {
+        assertFalse(chat.editing());
+        chat.close();
+        chat.show(true);
+        assertTrue(chat.editing());
+        assertFalse(VoiceInput.active());
+        View panel = (View) get("root");
+        chat.show(true);
+        assertSame(panel, get("root"));
+    }
     @Test public void expandedInputCanFocusAndCollapsingReleasesKeyboardFocus()throws Exception{
         WindowManager.LayoutParams layout=(WindowManager.LayoutParams)get("layout");assertNotEquals(0,layout.flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         expand();assertEquals(0,layout.flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,layout.softInputMode);
@@ -29,7 +39,7 @@ public class FloatingChatTest {
     }
     @Test public void draftsSurviveClosingAndStayWithTheirConversation()throws Exception{
         chat.event("state",obj("threadId","a","workspace",obj("key","p"),"messages",array()));Shadows.shadowOf(Looper.getMainLooper()).idle();
-        ((EditText)get("input")).setText("thread A draft");chat.close();chat.show();drain();
+        ((EditText)get("input")).setText("thread A draft");chat.close();chat.show(false);drain();
         chat.event("state",obj("threadId","a","workspace",obj("key","p"),"messages",array()));Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals("thread A draft",((EditText)get("input")).getText().toString());
         chat.event("state",obj("threadId","b","workspace",obj("key","p"),"messages",array()));Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals("",((EditText)get("input")).getText().toString());
     }

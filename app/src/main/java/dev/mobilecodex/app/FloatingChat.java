@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import static dev.mobilecodex.app.core.Texts.t;
+import android.app.AlertDialog;
 import android.content.*;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -26,7 +27,8 @@ final class FloatingChat implements Engine.Ui {
     private LinearLayout panel;
     private WindowManager.LayoutParams layout;
     private EditText input;
-    private TextView transcript, status, send, stop, resume, microphone;
+    private TextView transcript, status, send, stop, resume, microphone, enableControl;
+    private AlertDialog controlConsent;
     private ImageView bubbleFace, headerFace;
     private View bubbleDot;
     private JSONObject state = obj();
@@ -39,14 +41,19 @@ final class FloatingChat implements Engine.Ui {
     }
     boolean visible() { return visible; }
     boolean editing() { return visible && expanded; }
-    void show() {
+    void show(boolean expandOnCreate) {
         if (visible) { setExpanded(true); return; }
         visible = true; expanded = false;
-        try { build(); voiceChanged(); engine.observe(this); }
+        try {
+            build();
+            if (expandOnCreate) setExpanded(true);
+            voiceChanged(); engine.observe(this);
+        }
         catch (RuntimeException error) { visible = false; if (root != null && root.getParent() != null) windows.removeView(root); root = null; throw error; }
     }
     void close() {
         saveDraft(); visible = false; engine.unobserve(this);
+        if (controlConsent != null) controlConsent.dismiss();
         if (root != null) { hideKeyboard(); windows.removeView(root); root = null; }
     }
     void collapseForAction() { if (visible && expanded) setExpanded(false); }
@@ -141,6 +148,8 @@ final class FloatingChat implements Engine.Ui {
         LinearLayout.LayoutParams actionLayout = new LinearLayout.LayoutParams(-2, dp(32)); actionLayout.setMargins(0, 0, dp(6), dp(8));
         actions.addView(stop, actionLayout); actions.addView(resume, new LinearLayout.LayoutParams(actionLayout));
         panel.addView(actions);
+        enableControl = pill(t("휴대폰 제어 켜기"), false, this::enablePhoneControl);
+        panel.addView(enableControl, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout inputRow = new LinearLayout(service); inputRow.setGravity(Gravity.CENTER_VERTICAL); inputRow.setBackground(shape(fill(), 22)); inputRow.setPadding(dp(14), dp(2), dp(4), dp(2));
         input = new EditText(service); input.setTextColor(text()); input.setHintTextColor(text2()); input.setHint(t("작업 요청 또는 추가 지시")); input.setTextSize(15); input.setBackground(null); input.setPadding(0, dp(8), dp(4), dp(8));
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -193,7 +202,10 @@ final class FloatingChat implements Engine.Ui {
     }
     private void setExpanded(boolean value) {
         if (!visible) return; expanded = value;
-        if (!value) hideKeyboard();
+        if (!value) {
+            hideKeyboard();
+            if (controlConsent != null) controlConsent.dismiss();
+        }
         layout.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | (value && !VoiceInput.active() ? 0 : WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         layout.width = value ? Math.min(dp(380), service.getResources().getDisplayMetrics().widthPixels - dp(16)) : -2;
         layout.height = value ? Math.min(dp(440), service.getResources().getDisplayMetrics().heightPixels - dp(100)) : -2;
@@ -214,6 +226,8 @@ final class FloatingChat implements Engine.Ui {
     }
     private void updateButtons() {
         if(send==null) return;
+        JSONObject phone = state.optJSONObject("phone");
+        enableControl.setVisibility(phone != null && !phone.optBoolean("enabled") ? View.VISIBLE : View.GONE);
         boolean voice = !scope.isEmpty() && !sending && !VoiceInput.active();
         microphone.setEnabled(voice); microphone.setAlpha(voice ? 1f : .4f);
         boolean busy=state.optBoolean("busy"), canSend=!sending&&!input.getText().toString().isBlank();
@@ -221,6 +235,21 @@ final class FloatingChat implements Engine.Ui {
         GradientDrawable circle = new GradientDrawable(); circle.setShape(GradientDrawable.OVAL); circle.setColor(canSend ? text() : line()); send.setBackground(circle); send.setTextColor(canSend ? surface() : text2());
         stop.setVisibility(busy ? View.VISIBLE : View.GONE); stop.setEnabled(busy);
         resume.setVisibility(!busy && !sending ? View.VISIBLE : View.GONE); resume.setEnabled(!busy&&!sending);
+    }
+    private void enablePhoneControl() {
+        if (controlConsent != null && controlConsent.isShowing()) return;
+        hideKeyboard();
+        controlConsent = PhoneUseService.controlConsent(service, () -> {
+            try { PhoneUseService.enableFromUi(); }
+            catch (Exception error) { Toast.makeText(service, error.getMessage(), Toast.LENGTH_LONG).show(); }
+        }, () -> {}).create();
+        controlConsent.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
+        controlConsent.setOnDismissListener(dialog -> controlConsent = null);
+        try { controlConsent.show(); }
+        catch (WindowManager.BadTokenException unavailable) {
+            controlConsent = null;
+            openApp();
+        }
     }
     private void dictate() {
         saveDraft();
@@ -266,7 +295,10 @@ final class FloatingChat implements Engine.Ui {
     private void command(String name,JSONObject args,Runnable success) {
         engine.handle(name,args,(result,error)->main.post(()->{
             sending=false;
-            if(error!=null) { Toast.makeText(service,error.getMessage(),Toast.LENGTH_LONG).show(); if(visible) status.setText(error.getMessage()); }
+            if(error!=null) {
+                Toast.makeText(service, error.getMessage(), Toast.LENGTH_LONG).show();
+                if (visible) { setExpanded(true); status.setText(error.getMessage()); }
+            }
             else if(success!=null) success.run();
             updateButtons();
         }));

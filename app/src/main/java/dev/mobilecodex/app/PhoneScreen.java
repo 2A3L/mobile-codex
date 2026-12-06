@@ -19,7 +19,7 @@ final class PhoneScreen implements AutoCloseable {
     final Map<String, AccessibilityNodeInfo> nodes = new LinkedHashMap<>();
     final Map<String, Rect> bounds = new HashMap<>();
     final JSONObject data;
-    boolean passwordVisible;
+    boolean passwordVisible, coordinateTargetsChanged;
     PhoneScreen(AccessibilityNodeInfo root, long revision, int width, int height) throws Exception {
         this.revision = revision; this.width = width; this.height = height;
         windowId = root.getWindowId(); packageName = value(root.getPackageName());

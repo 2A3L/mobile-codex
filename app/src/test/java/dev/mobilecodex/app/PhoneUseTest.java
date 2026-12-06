@@ -3,16 +3,24 @@ package dev.mobilecodex.app;
 import android.app.Application;
 import android.content.Context;
 import android.graphics.Rect;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityRecord;
+import android.view.accessibility.AccessibilityWindowInfo;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.concurrent.*;
+import dev.mobilecodex.app.core.PhoneControlGate;
 import dev.mobilecodex.app.core.ToolCatalog;
 import static dev.mobilecodex.app.core.Json.*;
 import static org.junit.Assert.*;
@@ -42,6 +50,60 @@ public class PhoneUseTest {
             assertThrows(IOException.class, () -> PhoneScreen.coordinate(obj("x", 400), "x", 400));
             assertThrows(IOException.class, () -> PhoneScreen.coordinate(obj("x", -1), "x", 400));
         } finally { root.recycle(); }
+    }
+    @Test public void overlayUpdatesKeepObservationButTargetChangesAndNewWindowsDiscardIt() throws Exception {
+        PhoneUseService service = Robolectric.buildService(PhoneUseService.class).create().get();
+        PhoneControlGate gate = ReflectionHelpers.getField(service, "gate");
+        gate.enable();
+
+        AccessibilityWindowInfo targetWindow = AccessibilityWindowInfo.obtain();
+        Shadows.shadowOf(targetWindow).setId(7);
+        AccessibilityNodeInfo target = AccessibilityNodeInfo.obtain();
+        target.setPackageName("test.app");
+        Shadows.shadowOf(target).setAccessibilityWindowInfo(targetWindow);
+
+        try (PhoneScreen screen = new PhoneScreen(target, 7, 400, 800)) {
+            assertEquals(7, screen.windowId);
+            ReflectionHelpers.setField(service, "screen", screen);
+            setOverlayWindow(service, 8, service.getPackageName());
+            observeEvent(service, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 8);
+            setOverlayWindow(service, 8, service.getPackageName());
+            observeEvent(service, AccessibilityEvent.TYPE_WINDOWS_CHANGED, 8);
+            assertSame(screen, ReflectionHelpers.getField(service, "screen"));
+            assertFalse(screen.coordinateTargetsChanged);
+            setOverlayWindow(service, 9, "another.app");
+            observeEvent(service, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 9);
+            assertSame(screen, ReflectionHelpers.getField(service, "screen"));
+            assertTrue(screen.coordinateTargetsChanged);
+            observeEvent(service, AccessibilityEvent.TYPE_VIEW_SCROLLED, 7);
+            assertNull(ReflectionHelpers.getField(service, "screen"));
+        }
+        try (PhoneScreen screen = new PhoneScreen(target, 8, 400, 800)) {
+            ReflectionHelpers.setField(service, "screen", screen);
+            setOverlayWindow(service, 9, "another.app");
+            observeEvent(service, AccessibilityEvent.TYPE_WINDOWS_CHANGED, 9);
+            assertNull(ReflectionHelpers.getField(service, "screen"));
+        }
+        target.recycle();
+        targetWindow.recycle();
+    }
+    private static void setOverlayWindow(PhoneUseService service, int id, String packageName) {
+        AccessibilityWindowInfo overlay = AccessibilityWindowInfo.obtain();
+        Shadows.shadowOf(overlay).setId(id);
+        Shadows.shadowOf(overlay).setType(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY);
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        root.setPackageName(packageName);
+        Shadows.shadowOf(overlay).setRoot(root);
+        Shadows.shadowOf(service).setWindows(List.of(overlay));
+    }
+    private static void observeEvent(PhoneUseService service, int type, int sourceWindow) {
+        AccessibilityEvent event = AccessibilityEvent.obtain(type);
+        try {
+            Shadows.shadowOf((AccessibilityRecord) event).setWindowId(sourceWindow);
+            service.onAccessibilityEvent(event);
+        } finally {
+            event.recycle();
+        }
     }
     @Test public void statusCanExplainSetupButToolsCannotEnableControl() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
