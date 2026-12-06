@@ -68,13 +68,18 @@ public final class Engine {
     public static final class Approval {
         public final String id = UUID.randomUUID().toString();
         public final String title, message, confirmLabel, declineLabel;
+        final AssistantQuestionForm form;
         public final CompletableFuture<Boolean> decision = new CompletableFuture<>();
         Approval(String title, String message) { this(title, message, null); }
         Approval(String title, String message, String confirmLabel) {
             this(title, message, confirmLabel, null);
         }
         Approval(String title, String message, String confirmLabel, String declineLabel) {
+            this(title, message, confirmLabel, declineLabel, null);
+        }
+        Approval(String title, String message, String confirmLabel, String declineLabel, AssistantQuestionForm form) {
             this.title = title; this.message = message; this.confirmLabel = confirmLabel; this.declineLabel = declineLabel;
+            this.form = form;
         }
     }
     private record ExternalPhoneAction(String owner, String turn, RpcClient connection, Ui requester,
@@ -155,6 +160,7 @@ public final class Engine {
         final String workspace;
         final AtomicBoolean cancelled = new AtomicBoolean();
         volatile AssistantActionActivity presenter;
+        volatile JSONObject answers;
         AssistantApproval(Approval approval, boolean microphone, AssistantTurn turn, RpcClient connection, String workspace) {
             this.approval = approval; this.microphone = microphone; this.turn = turn; this.connection = connection; this.workspace = workspace;
         }
@@ -164,6 +170,7 @@ public final class Engine {
         }
         void cancel() {
             cancelled.set(true);
+            answers = null;
             approval.decision.complete(false);
         }
     }
@@ -184,6 +191,7 @@ public final class Engine {
         + "Carry out requests to act on the phone with the Android tools and report what happened briefly. "
         + "For actions on the phone, call mobile_phone_status before acting. When accessibility is connected, the voice assistant can ask for phone control through its native consent panel in the same turn; wait for the tool result before proceeding. If the user declines, respect that decision. "
         + "If the task combines terminal work such as SSH with Android actions, use the androidctl argv returned by mobile_phone_status in the local Codex shell. "
+        + "When an essential detail is unclear, use request_user_input if it is available. Ask for the missing detail, never credentials or secrets. If the user cancels or does not answer, leave the ambiguous action pending and explain what you still need. "
         + "If the user only wants specific text displayed on the phone screen, put exactly that text in your final reply, with no quotes, markup or explanation. "
         + "The app displays the final reply on the screen. If the user identifies another app or editable field as the destination, use the phone tools to enter the text there.";
     private final Map<String, ConsultGrant> consultGrants = new HashMap<>();
@@ -1373,6 +1381,7 @@ public final class Engine {
             File config = new File(processHome, "config.toml");
             if (!config.exists()) dev.mobilecodex.app.core.Utf8Files.write(config.toPath(), "cli_auth_credentials_store = \"file\"\napproval_policy = \"on-request\"\n");
             ProcessBuilder builder = new ProcessBuilder(binary.getAbsolutePath(), "app-server", "--listen", "stdio://");
+            if (preferred == null) builder.command().addAll(List.of("-c", "features.default_mode_request_user_input=true"));
             diagnostic.stage("environment_prepare");
             builder.directory(projectDirectory());
             devTools.configure(builder, processHome, runtimeAliases());
@@ -3202,9 +3211,13 @@ public final class Engine {
         return lease.consent().execute(tool, arguments, Math.min(deadline, lease.expires()), () -> !lease.connection().isClosed());
     }
     private boolean inAssistantControlScope(RpcClient connection, AssistantTurn turn) {
+        return inAssistantTurnScope(connection, turn) && !permissionMode.equals("read-only");
+    }
+
+    private boolean inAssistantTurnScope(RpcClient connection, AssistantTurn turn) {
         return connection != null && connection == rpc && !connection.isClosed() &&
             turn == assistantTurn && !turn.approvalsRevoked && turn.localThread.equals(threadId) &&
-            turn.turnId.equals(runningTurns.get(turn.localThread)) && !permissionMode.equals("read-only");
+            turn.turnId.equals(runningTurns.get(turn.localThread));
     }
     private AssistantTurn assistantForTurn(String local, String turn) {
         AssistantTurn candidate = assistantTurn;
@@ -3219,7 +3232,9 @@ public final class Engine {
                 assistantServerRequests.stream().anyMatch(request -> request.matches(id, turn.remoteThread)))) return true;
         JSONObject declined = AssistantServerApproval.declined(method, params);
         AssistantServerApproval.Prompt prompt = null;
-        if (inAssistantControlScope(connection, turn) && turn.matches(params.optString("threadId"), params.optString("turnId")) &&
+        boolean question = AssistantQuestionForm.METHOD.equals(method);
+        if ((question ? inAssistantTurnScope(connection, turn) : inAssistantControlScope(connection, turn)) &&
+                turn.matches(params.optString("threadId"), params.optString("turnId")) &&
                 assistantServerRequests.size() < 8) {
             try {
                 prompt = AssistantServerApproval.prepare(context, method, params, turn.fileChanges.get(params.optString("itemId")));
@@ -3261,12 +3276,17 @@ public final class Engine {
                     if (shownAssistantServerRequest == request) {
                         JSONObject result = request.declined;
                         if (approvedBeforeClosing) {
-                            try { requireAssistantApprovalScope(prompt); result = request.prompt.accepted(); }
+                            try {
+                                requireAssistantApprovalScope(prompt);
+                                JSONObject approved = approval.form == null ? request.prompt.accepted() : prompt.answers;
+                                if (approved != null) result = approved;
+                            }
                             catch (IOException expired) { /* The command has not started. */ }
                         }
                         respondAssistantServerRequest(request, result);
                         shownAssistantServerRequest = null;
                     }
+                    prompt.answers = null;
                     drainAgentConsents();
                 });
             }, io);
@@ -3289,7 +3309,7 @@ public final class Engine {
     private AssistantApproval prepareAssistantApproval(Approval approval, boolean microphone, AssistantTurn turn, RpcClient connection) throws IOException {
         if (turn == null) return null;
         PhoneUseService.requireUnlocked(context);
-        if (assistantApproval != null || assistantControl != null || !inAssistantControlScope(connection, turn) ||
+        if (assistantApproval != null || assistantControl != null || !inAssistantApprovalMode(approval, connection, turn) ||
                 !active.optString("workspaceKey").equals(documents.key()))
             throw new IOException(context.getString(R.string.phone_external_cancelled));
         AssistantApproval request = new AssistantApproval(approval, microphone, turn, connection, documents.key());
@@ -3323,8 +3343,17 @@ public final class Engine {
     }
 
     boolean confirmAssistantApproval(AssistantApproval request, AssistantActionActivity activity) {
-        return request == assistantApproval && request.presenter == activity && isAssistantApprovalPending(request.approval.id) && request.available() &&
-            request.approval.decision.complete(true);
+        return request.approval.form == null && mayConfirmAssistantApproval(request, activity) && request.approval.decision.complete(true);
+    }
+    boolean answerAssistantQuestion(AssistantApproval request, AssistantActionActivity activity, List<String> answers) throws org.json.JSONException {
+        if (request.approval.form == null || !mayConfirmAssistantApproval(request, activity)) return false;
+        request.answers = request.approval.form.response(answers);
+        if (request.approval.decision.complete(true)) return true;
+        request.answers = null;
+        return false;
+    }
+    private boolean mayConfirmAssistantApproval(AssistantApproval request, AssistantActionActivity activity) {
+        return request == assistantApproval && request.presenter == activity && isAssistantApprovalPending(request.approval.id) && request.available();
     }
     void cancelAssistantApproval(AssistantApproval request, AssistantActionActivity activity) {
         if (request == assistantApproval && request.presenter == activity) request.cancel();
@@ -3349,12 +3378,16 @@ public final class Engine {
     }
 
     private void requireAssistantApprovalScope(AssistantApproval request) throws IOException {
-        if (request.cancelled.get() || !inAssistantControlScope(request.connection, request.turn) ||
+        if (request.cancelled.get() || !inAssistantApprovalMode(request.approval, request.connection, request.turn) ||
                 !request.workspace.equals(documents.key()) || !request.workspace.equals(active.optString("workspaceKey")))
             throw new IOException(context.getString(R.string.phone_external_cancelled));
         KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
         if (keyguard != null && keyguard.isKeyguardLocked()) throw new IOException(context.getString(R.string.phone_external_cancelled));
         PhoneUseService.requireUnlocked(context);
+    }
+
+    private boolean inAssistantApprovalMode(Approval approval, RpcClient connection, AssistantTurn turn) {
+        return approval.form == null ? inAssistantControlScope(connection, turn) : inAssistantTurnScope(connection, turn);
     }
 
     private void finishAssistantApproval(AssistantApproval request) {

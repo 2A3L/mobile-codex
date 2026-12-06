@@ -1,4 +1,10 @@
 <resources>
+    <string name="assistant_question_title">Pregunta de Codex</string>
+    <string name="assistant_question_sharing">Tu respuesta se enviará a Codex para este turno.</string>
+    <string name="assistant_question_send">Enviar respuesta</string>
+    <string name="assistant_question_incomplete">Responde todas las preguntas antes de enviar.</string>
+    <string name="assistant_question_other">Otra respuesta</string>
+    <string name="assistant_question_answer">Tu respuesta</string>
     <string name="assistant_approval_command">Ejecutar un comando de terminal</string>
     <string name="assistant_approval_network">Conectarse a un destino de red</string>
     <string name="assistant_approval_files">Aplicar cambios a archivos</string>

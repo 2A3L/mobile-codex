@@ -22,10 +22,11 @@ final class AssistantServerApproval {
     private AssistantServerApproval() {}
 
     static boolean handles(String method) {
-        return COMMAND.equals(method) || PERMISSIONS.equals(method) || FILE_CHANGE.equals(method);
+        return COMMAND.equals(method) || PERMISSIONS.equals(method) || FILE_CHANGE.equals(method) || AssistantQuestionForm.METHOD.equals(method);
     }
 
     static JSONObject declined(String method, JSONObject params) {
+        if (AssistantQuestionForm.METHOD.equals(method)) return obj("answers", obj());
         if (PERMISSIONS.equals(method)) return obj("permissions", obj(), "scope", "turn");
         JSONArray decisions = params.optJSONArray("availableDecisions");
         if (COMMAND.equals(method) && decisions != null && !offers(decisions, "decline")) return obj("decision", "cancel");
@@ -34,6 +35,12 @@ final class AssistantServerApproval {
 
     static Prompt prepare(Context context, String method, JSONObject params, JSONArray changes) throws JSONException {
         if (text(params, "itemId").isBlank()) return null;
+        if (AssistantQuestionForm.METHOD.equals(method)) {
+            AssistantQuestionForm form = AssistantQuestionForm.parse(params);
+            return new Prompt(new Engine.Approval(context.getString(R.string.assistant_question_title),
+                context.getString(R.string.assistant_question_sharing), context.getString(R.string.assistant_question_send),
+                context.getString(android.R.string.cancel), form), null);
+        }
         StringBuilder preview = new StringBuilder();
         String cwd = text(params, "cwd");
         if (!cwd.isBlank()) preview.append(context.getString(R.string.assistant_approval_directory, cwd)).append("\n\n");
@@ -130,7 +137,7 @@ final class AssistantServerApproval {
         return value.opt(key) instanceof String text ? text : "";
     }
 
-    private static String visibleText(String text) {
+    static String visibleText(String text) {
         StringBuilder visible = new StringBuilder(text.length());
         text.codePoints().forEach(code -> {
             if ((Character.isISOControl(code) && code != '\n' && code != '\t') || Character.getType(code) == Character.FORMAT)

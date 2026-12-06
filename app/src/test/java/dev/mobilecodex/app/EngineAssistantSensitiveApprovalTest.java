@@ -7,7 +7,10 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.RadioButton;
 import android.widget.TextView;
 
 import dev.mobilecodex.app.core.PhoneControlGate;
@@ -365,6 +368,108 @@ public class EngineAssistantSensitiveApprovalTest {
         assertTrue(findText(app.getString(R.string.assistant_approval_allow_once)).performClick());
         stopPromptBeforeReply();
         assertEquals("accept", reply(18).getString("decision"));
+    }
+
+    @Test public void voiceQuestionAllowsReadOnlyTurnToAnswerMultipleQuestionsAfterClose() throws Exception {
+        ReflectionHelpers.setField(engine, "permissionMode", "read-only");
+        String offered = "Teléfono";
+        String header = "Nombre";
+        String question = "¿Cómo lo llamamos?";
+        JSONArray questions = new JSONArray()
+            .put(obj("id", "device", "header", "Dispositivo", "question", "¿Qué dispositivo usamos?",
+                "isOther", false, "isSecret", false, "options", new JSONArray()
+                    .put(obj("label", offered, "description", "Este dispositivo"))
+                    .put(obj("label", "PC", "description", "El equipo conectado"))))
+            .put(obj("id", "name", "header", header, "question", question,
+                "isOther", true, "isSecret", false, "options", new JSONArray()
+                    .put(obj("label", "Nota nueva", "description", ""))));
+        questionRequest(19, TURN, questions);
+        openPrompt();
+        assertTrue((prompt.get().getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+        assertNotNull(findText(app.getString(R.string.assistant_question_title)));
+        assertTrue(requests().isEmpty());
+
+        Button send = (Button) findText(app.getString(R.string.assistant_question_send));
+        assertTrue(send.performClick());
+        assertTrue(send.isEnabled());
+        assertNotNull(findText(app.getString(R.string.assistant_question_incomplete)));
+        awaitEngine();
+        assertTrue(replies.isEmpty());
+
+        EditText answer = prompt.get().findViewById(findText(header + "\n" + question).getLabelFor());
+        assertEquals(View.GONE, answer.getVisibility());
+        RadioButton option = (RadioButton) findText(offered + "\nEste dispositivo");
+        option.performClick();
+        assertTrue(option.isChecked());
+        findText(app.getString(R.string.assistant_question_other)).performClick();
+        assertEquals(View.VISIBLE, answer.getVisibility());
+        answer.setText("   ");
+        assertTrue(send.performClick());
+        assertTrue(send.isEnabled());
+        awaitEngine();
+        assertTrue(replies.isEmpty());
+
+        String typed = "  Nota del martes — revisada  ";
+        answer.setText(typed);
+        assertTrue(send.performClick());
+        assertFalse(send.isEnabled());
+        stopPromptBeforeReply();
+
+        JSONObject answers = reply(19).getJSONObject("answers");
+        assertEquals(2, answers.length());
+        assertEquals(offered, answers.getJSONObject("device").getJSONArray("answers").getString(0));
+        assertEquals(typed, answers.getJSONObject("name").getJSONArray("answers").getString(0));
+        awaitEngine();
+        assertTrue(replies.isEmpty());
+    }
+
+    @Test public void voiceQuestionsForAnotherTurnAndSecretQuestionsAreDeclinedWithoutUi() throws Exception {
+        questionRequest(20, "previous-turn", textQuestion(false));
+        assertEquals(0, reply(20).getJSONObject("answers").length());
+        questionRequest(21, TURN, textQuestion(true));
+        assertEquals(0, reply(21).getJSONObject("answers").length());
+        idleMain();
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        assertTrue(requests().isEmpty());
+    }
+
+    @Test public void cancellingVoiceQuestionDiscardsTheUnsubmittedAnswer() throws Exception {
+        questionRequest(22, TURN, textQuestion(false));
+        openPrompt();
+        EditText answer = prompt.get().findViewById(findText("¿Qué nombre quieres usar?").getLabelFor());
+        answer.setText("Borrador sin confirmar");
+        assertTrue(findText(app.getString(android.R.string.cancel)).performClick());
+        stopPromptBeforeReply();
+        assertEquals(0, reply(22).getJSONObject("answers").length());
+        awaitEngine();
+        assertTrue(replies.isEmpty());
+    }
+
+    @Test public void phoneLockBetweenQuestionTapAndCloseDiscardsTheAnswer() throws Exception {
+        questionRequest(23, TURN, textQuestion(false));
+        openPrompt();
+        EditText answer = prompt.get().findViewById(findText("¿Qué nombre quieres usar?").getLabelFor());
+        answer.setText("Respuesta que no debe salir al bloquear");
+        assertTrue(findText(app.getString(R.string.assistant_question_send)).performClick());
+        awaitEngine();
+        idleMain();
+        assertTrue(prompt.get().isFinishing());
+        assertTrue(replies.isEmpty());
+        Shadows.shadowOf(app.getSystemService(KeyguardManager.class)).setKeyguardLocked(true);
+        stopPromptBeforeReply();
+        assertEquals(0, reply(23).getJSONObject("answers").length());
+        awaitEngine();
+        assertTrue(replies.isEmpty());
+    }
+
+    private void questionRequest(int id, String turn, JSONArray questions) throws Exception {
+        request(id, "item/tool/requestUserInput", obj("threadId", REMOTE, "turnId", turn, "itemId", "question-" + id,
+            "questions", questions, "isBlocking", false, "autoResolutionMs", JSONObject.NULL));
+    }
+
+    private static JSONArray textQuestion(boolean secret) {
+        return new JSONArray().put(obj("id", "name", "header", "", "question", "¿Qué nombre quieres usar?",
+            "isSecret", secret, "isOther", false, "options", JSONObject.NULL));
     }
 
     private Future<?> tool(int id, String name, JSONObject arguments) {

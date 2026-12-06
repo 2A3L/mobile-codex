@@ -1,4 +1,10 @@
 <resources>
+    <string name="assistant_question_title">Codex 질문</string>
+    <string name="assistant_question_sharing">답변은 이번 작업을 위해 Codex에 전송됩니다.</string>
+    <string name="assistant_question_send">답변 보내기</string>
+    <string name="assistant_question_incomplete">보내기 전에 모든 질문에 답해 주세요.</string>
+    <string name="assistant_question_other">기타 답변</string>
+    <string name="assistant_question_answer">내 답변</string>
     <string name="assistant_approval_command">터미널 명령 실행</string>
     <string name="assistant_approval_network">네트워크 대상에 연결</string>
     <string name="assistant_approval_files">파일 변경 적용</string>

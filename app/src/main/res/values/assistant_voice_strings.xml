@@ -1,4 +1,10 @@
 <resources>
+    <string name="assistant_question_title">Question from Codex</string>
+    <string name="assistant_question_sharing">Your answer goes to Codex for this turn.</string>
+    <string name="assistant_question_send">Send answer</string>
+    <string name="assistant_question_incomplete">Answer each question before sending.</string>
+    <string name="assistant_question_other">Other answer</string>
+    <string name="assistant_question_answer">Your answer</string>
     <string name="assistant_approval_command">Run a terminal command</string>
     <string name="assistant_approval_network">Connect to a network destination</string>
     <string name="assistant_approval_files">Apply file changes</string>
