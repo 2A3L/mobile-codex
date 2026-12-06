@@ -153,7 +153,7 @@ public class EngineAssistantControlTest {
     private void startVoiceTurn() throws Exception {
         CompletableFuture<JSONObject> sent = new CompletableFuture<>();
         engine.sendFromAssistant(obj("requestId", UUID.randomUUID().toString(), "text", "Open settings",
-            "expectedThreadId", "", "workspaceKey", "", "assistantAccountKey", ""), reply(sent));
+            "expectedThreadId", "", "workspaceKey", "", "assistantAccountKey", ""), id -> false, reply(sent));
         sent.get(5, TimeUnit.SECONDS);
     }
 

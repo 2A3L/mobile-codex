@@ -81,6 +81,10 @@ public final class PhoneUseService extends AccessibilityService {
         PhoneUseService service = instance;
         if (service != null && service.assistantResult != null) service.assistantResult.finish(requestId, "", error);
     }
+    static boolean launchAssistantApproval(String requestId, String approvalId) {
+        PhoneUseService service = instance;
+        return service != null && service.assistantResult != null && service.assistantResult.launchApproval(requestId, approvalId);
+    }
     static void requestAssistantControl(String requestId, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
         PhoneUseService service = instance;
         if (service == null) { finished.accept(false); return; }
@@ -151,7 +155,10 @@ public final class PhoneUseService extends AccessibilityService {
         if (service == null) return;
         Engine engine = service.getApplication() instanceof MobileCodexApp app ? app.engine() : null;
         synchronized (service) {
-            if (engine != null) engine.cancelAssistantControl();
+            if (engine != null) {
+                engine.cancelAssistantControl();
+                engine.cancelAssistantApproval();
+            }
             service.gate.stop();
         }
         if (engine != null) engine.cancelExternalPhoneAction(null);
@@ -461,6 +468,8 @@ public final class PhoneUseService extends AccessibilityService {
         invalidate(); if (!dispatched) success(future, ticket, obj("accepted", false, "action", action));
     }
     private void requireAutomationView() throws IOException {
+        if (getApplication() instanceof MobileCodexApp app && app.engine().assistantApprovalVisible())
+            throw new IOException(getString(R.string.phone_external_in_progress));
         if (AssistantIntegrationsSettings.editing()) throw new IOException(getString(R.string.phone_external_settings_secure));
         if (VoiceInput.active()) throw new IOException(t("사용자가 음성 입력 중입니다. 인식이 끝날 때까지 화면 읽기·조작을 기다려 주세요."));
         if (floatingChat != null && floatingChat.editing()) throw new IOException(t("플로팅 대화창에서 사용자가 입력 중입니다. 창을 접거나 지시를 보낼 때까지 화면 읽기·조작을 기다려 주세요."));

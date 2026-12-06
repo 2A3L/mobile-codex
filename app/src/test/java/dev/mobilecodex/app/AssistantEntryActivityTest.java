@@ -120,11 +120,15 @@ public class AssistantEntryActivityTest {
             emitAssistantReply(engine, "another-request", "wrong answer");
             assertEquals(pendingText, words.getText().toString());
 
+            activity.windowFocusChanged(false);
             emitAssistantReply(engine, requestId, "Mandarina\nSegunda línea");
             assertEquals("Mandarina\nSegunda línea", words.getText().toString());
             assertEquals(View.VISIBLE, words.getVisibility());
             assertFalse(activity.get().isFinishing());
             assertEquals(List.of("Show mandarina"), turns);
+            assertTrue(ReflectionHelpers.<Boolean>getField(activity.get(), "readReplyOnFocus"));
+            activity.windowFocusChanged(true);
+            assertFalse(ReflectionHelpers.<Boolean>getField(activity.get(), "readReplyOnFocus"));
 
             ArrayList<View> controls = new ArrayList<>();
             activity.get().getWindow().getDecorView().findViewsWithText(controls,

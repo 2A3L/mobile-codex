@@ -77,6 +77,8 @@
         <service android:name=".UsageWidgetJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <activity android:name=".VoiceInputActivity" android:exported="false"
             android:excludeFromRecents="true" android:taskAffinity="" android:enableOnBackInvokedCallback="true" tools:targetApi="33" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
+        <activity android:name=".AssistantActionActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
         <service android:name=".PhoneUseService" android:exported="true"
             android:label="${mobileCodexPhoneControlLabel}" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

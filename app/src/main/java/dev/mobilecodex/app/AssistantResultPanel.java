@@ -80,9 +80,17 @@ final class AssistantResultPanel implements Engine.Ui {
 
     void lock() {
         dismissed = true;
+        engine.cancelAssistantApproval(requestId);
         cancelControl();
         speech.stop();
         remove();
+    }
+
+    boolean launchApproval(String id, String approvalId) {
+        if (!waiting || !requestId.equals(id) || !canPresent()) return false;
+        hideWhileActing();
+        AssistantActionActivity.open(service, approvalId);
+        return true;
     }
 
     void close() {

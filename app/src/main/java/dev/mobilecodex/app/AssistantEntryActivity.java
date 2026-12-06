@@ -36,6 +36,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     private String transcript = "", localReplyRequest = "", localReply = "";
     private int destinationLookup;
     private boolean resumed, requested, askingPermission, resultPaused;
+    private boolean readReplyOnFocus;
     private TextView status, words, control, keyboard, replay;
     private VoiceMeter meter;
 
@@ -79,6 +80,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         super.onResume();
         resumed = true;
         listenWhenFocused();
+        if (readReplyOnFocus) speakLocalReply();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -86,6 +88,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         if (Intent.ACTION_ASSIST.equals(intent.getAction()) && dictation != null && !dictation.busy()
             && !askingPermission && outgoing == null && transcript.isBlank()) {
             if (localSpeech != null) localSpeech.stop();
+            readReplyOnFocus = false;
             localReplyRequest = "";
             localReply = "";
             engine.unobserve(this);
@@ -98,7 +101,10 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) listenWhenFocused();
+        if (focused) {
+            listenWhenFocused();
+            if (readReplyOnFocus) speakLocalReply();
+        }
         else if (dictation != null && (dictation.busy() || !transcript.isEmpty()) && !isFinishing()) finish();
     }
 
@@ -183,7 +189,11 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         control.setVisibility(View.VISIBLE);
         if (localSpeech == null) localSpeech = new AssistantSpeech(this);
         engine.observe(this);
-        engine.sendFromAssistant(args, (value, error) -> {
+        engine.sendFromAssistant(args, approvalId -> {
+            if (!requestId.equals(localReplyRequest) || !resumed || !hasWindowFocus() || isFinishing() || !unlocked()) return false;
+            AssistantActionActivity.open(this, approvalId);
+            return true;
+        }, (value, error) -> {
             if (error != null) runOnUiThread(() -> showLocalReply(requestId, errorText(error)));
         });
     }
@@ -208,12 +218,15 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         words.setText(localReply);
         words.setVisibility(View.VISIBLE);
         replay.setVisibility(View.VISIBLE);
+        readReplyOnFocus = true;
         speakLocalReply();
     }
 
     private void speakLocalReply() {
-        if (localSpeech != null && resumed && hasWindowFocus() && unlocked() && !VoiceInput.active())
+        if (localSpeech != null && resumed && hasWindowFocus() && unlocked() && !VoiceInput.active()) {
+            readReplyOnFocus = false;
             localSpeech.speak(localReply);
+        }
     }
 
     private String errorText(Throwable error) {
@@ -239,7 +252,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         outgoing = null;
         if (args != null && unlocked()) {
             String requestId = args.optString("requestId");
-            engine.sendFromAssistant(args, (value, error) -> {
+            engine.sendFromAssistant(args, approvalId -> PhoneUseService.launchAssistantApproval(requestId, approvalId), (value, error) -> {
                 if (error != null) runOnUiThread(() -> PhoneUseService.failAssistantResult(requestId, errorText(error)));
             });
         }

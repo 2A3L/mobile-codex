@@ -129,7 +129,7 @@ public class EngineAssistantTurnTest {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         engine.sendFromAssistant(obj("requestId", request, "text", text, "expectedThreadId", destination.getString("threadId"),
             "workspaceKey", destination.getJSONObject("workspace").getString("key"), "expectedTurnId", destination.getString("turnId"),
-            "assistantAccountKey", destination.getString("assistantAccountKey")), receive(result));
+            "assistantAccountKey", destination.getString("assistantAccountKey")), id -> false, receive(result));
         result.get(5, TimeUnit.SECONDS);
     }
 
