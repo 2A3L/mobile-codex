@@ -73,6 +73,7 @@ public final class PhoneUseService extends AccessibilityService {
                 new IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
             service.assistantResult = new AssistantResultPanel(service, engine);
         }
+        service.assistantResult.listening(true);
         service.assistantResult.begin(requestId);
         return true;
     }

@@ -10,6 +10,7 @@ android {
     defaultConfig {
         applicationId 'dev.mobilecodex.app'
         manifestPlaceholders.mobileCodexLabel = 'Mobile Codex'
+        manifestPlaceholders.mobileCodexPhoneControlLabel = '@string/phone_use_label'
         minSdk 29
         targetSdk 35
         versionCode 82
@@ -46,6 +47,7 @@ android {
             if (sideBySide) {
                 applicationIdSuffix '.assistant'
                 manifestPlaceholders.mobileCodexLabel = 'Mobile Codex Assistant'
+                manifestPlaceholders.mobileCodexPhoneControlLabel = 'Mobile Codex Assistant'
             }
         }
         release {

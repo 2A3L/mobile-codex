@@ -78,7 +78,7 @@
         <activity android:name=".VoiceInputActivity" android:exported="false"
             android:excludeFromRecents="true" android:taskAffinity="" android:enableOnBackInvokedCallback="true" tools:targetApi="33" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
         <service android:name=".PhoneUseService" android:exported="true"
-            android:label="@string/phone_use_label" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:label="${mobileCodexPhoneControlLabel}" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/phone_use_service" />
         </service>

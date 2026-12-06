@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -25,15 +26,17 @@ import java.util.UUID;
 
 import static dev.mobilecodex.app.core.Json.obj;
 
-public final class AssistantEntryActivity extends Activity {
+public final class AssistantEntryActivity extends Activity implements Engine.Ui {
     private static final int MICROPHONE_REQUEST = 1;
     private static final int PRIMARY = 0xfff1f6f7, SECONDARY = 0xffafbfca, ACCENT = 0xff93ebd4;
     private InlineDictation dictation;
     private Engine engine;
+    private AssistantSpeech localSpeech;
     private JSONObject destination, outgoing;
-    private String transcript = "";
+    private String transcript = "", localReplyRequest = "", localReply = "";
+    private int destinationLookup;
     private boolean resumed, requested, askingPermission, resultPaused;
-    private TextView status, words, control, keyboard;
+    private TextView status, words, control, keyboard, replay;
     private VoiceMeter meter;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -47,8 +50,14 @@ public final class AssistantEntryActivity extends Activity {
         PhoneUseService.collapseFloatingForAssistant();
         pauseResult();
         dictation = new InlineDictation(this, this::showRecognition, this::voiceEnded);
+        loadDestination();
+    }
+
+    private void loadDestination() {
+        destination = null;
+        int lookup = ++destinationLookup;
         engine.assistantDestination((value, error) -> runOnUiThread(() -> {
-            if (isFinishing()) return;
+            if (isFinishing() || lookup != destinationLookup) return;
             if (error != null) {
                 dictation.cancel();
                 showError(error.getMessage());
@@ -76,6 +85,12 @@ public final class AssistantEntryActivity extends Activity {
         super.onNewIntent(intent);
         if (Intent.ACTION_ASSIST.equals(intent.getAction()) && dictation != null && !dictation.busy()
             && !askingPermission && outgoing == null && transcript.isBlank()) {
+            if (localSpeech != null) localSpeech.stop();
+            localReplyRequest = "";
+            localReply = "";
+            engine.unobserve(this);
+            replay.setVisibility(View.GONE);
+            loadDestination();
             requested = false;
             listenWhenFocused();
         }
@@ -126,6 +141,7 @@ public final class AssistantEntryActivity extends Activity {
             default -> R.string.assistant_starting;
         });
         String partial = state.optString("partial");
+        words.setMaxLines(3);
         words.setText(partial);
         words.setVisibility(partial.isBlank() ? View.GONE : View.VISIBLE);
         keyboard.setVisibility(View.GONE);
@@ -146,15 +162,68 @@ public final class AssistantEntryActivity extends Activity {
     private void sendWhenReady() {
         if (destination == null || transcript.isBlank() || !resumed || !hasWindowFocus() || isFinishing()) return;
         JSONObject workspace = destination.optJSONObject("workspace");
-        outgoing = obj("requestId", UUID.randomUUID().toString(), "text", transcript, "expectedThreadId", destination.optString("threadId"),
+        String requestId = UUID.randomUUID().toString();
+        JSONObject args = obj("requestId", requestId, "text", transcript, "expectedThreadId", destination.optString("threadId"),
             "workspaceKey", workspace == null ? "" : workspace.optString("key"), "expectedTurnId", destination.optString("turnId"),
             "assistantAccountKey", destination.optString("assistantAccountKey"));
         transcript = "";
-        finish();
+        if (PhoneUseService.beginAssistantResult(requestId)) {
+            outgoing = args;
+            finish();
+        } else {
+            sendOnCard(args, requestId);
+        }
+    }
+
+    private void sendOnCard(JSONObject args, String requestId) {
+        // Keep the voice card usable when Android has disconnected accessibility.
+        localReplyRequest = requestId;
+        status.setText(R.string.assistant_processing);
+        words.setVisibility(View.GONE);
+        control.setVisibility(View.VISIBLE);
+        if (localSpeech == null) localSpeech = new AssistantSpeech(this);
+        engine.observe(this);
+        engine.sendFromAssistant(args, (value, error) -> {
+            if (error != null) runOnUiThread(() -> showLocalReply(requestId, errorText(error)));
+        });
+    }
+
+    @Override public void event(String name, JSONObject data) {
+        if (!name.equals("assistant.reply")) return;
+        String requestId = data.optString("requestId");
+        String error = data.optString("error");
+        String reply = error.isBlank() ? data.optString("text") : error;
+        runOnUiThread(() -> showLocalReply(requestId, reply));
+    }
+
+    @Override public void approval(Engine.Approval approval) { }
+
+    private void showLocalReply(String requestId, String reply) {
+        if (isFinishing() || isDestroyed() || requestId.isEmpty() || !localReplyRequest.equals(requestId)) return;
+        localReplyRequest = "";
+        engine.unobserve(this);
+        localReply = reply.isBlank() ? getString(R.string.assistant_empty_result) : reply;
+        status.setText("Codex");
+        words.setMaxLines(Integer.MAX_VALUE);
+        words.setText(localReply);
+        words.setVisibility(View.VISIBLE);
+        replay.setVisibility(View.VISIBLE);
+        speakLocalReply();
+    }
+
+    private void speakLocalReply() {
+        if (localSpeech != null && resumed && hasWindowFocus() && unlocked() && !VoiceInput.active())
+            localSpeech.speak(localReply);
+    }
+
+    private String errorText(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.isBlank() ? getString(R.string.assistant_empty_result) : message;
     }
 
     @Override protected void onPause() {
         resumed = false;
+        if (localSpeech != null) localSpeech.stop();
         if (dictation != null && (dictation.busy() || !transcript.isEmpty())) {
             dictation.cancel();
             transcript = "";
@@ -170,19 +239,15 @@ public final class AssistantEntryActivity extends Activity {
         outgoing = null;
         if (args != null && unlocked()) {
             String requestId = args.optString("requestId");
-            boolean panel = PhoneUseService.beginAssistantResult(requestId);
             engine.sendFromAssistant(args, (value, error) -> {
-                if (error != null) runOnUiThread(() -> {
-                    String message = error.getMessage();
-                    if (message == null || message.isBlank()) message = getString(R.string.assistant_empty_result);
-                    if (panel) PhoneUseService.failAssistantResult(requestId, message);
-                    else Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show();
-                });
+                if (error != null) runOnUiThread(() -> PhoneUseService.failAssistantResult(requestId, errorText(error)));
             });
         }
     }
 
     @Override protected void onDestroy() {
+        if (engine != null) engine.unobserve(this);
+        if (localSpeech != null) localSpeech.close();
         resumeResult();
         super.onDestroy();
     }
@@ -300,7 +365,16 @@ public final class AssistantEntryActivity extends Activity {
         words.setMaxLines(3);
         words.setPadding(dp(50), 0, dp(14), dp(8));
         words.setVisibility(View.GONE);
-        card.addView(words);
+        ScrollView details = new ScrollView(this) {
+            @Override protected void onMeasure(int width, int height) {
+                super.onMeasure(width, MeasureSpec.makeMeasureSpec(dp(200), MeasureSpec.AT_MOST));
+            }
+        };
+        details.addView(words);
+        card.addView(details);
+        replay = button(R.string.assistant_read_result, this::speakLocalReply);
+        replay.setVisibility(View.GONE);
+        card.addView(replay);
         control = button(R.string.assistant_enable_control, this::requestControl);
         control.setVisibility(PhoneUseService.status(this).optBoolean("enabled") ? View.GONE : View.VISIBLE);
         card.addView(control);

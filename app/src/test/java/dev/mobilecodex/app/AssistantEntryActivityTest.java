@@ -11,7 +11,10 @@ import android.os.Bundle;
 import android.os.Looper;
 import android.speech.RecognitionService;
 import android.speech.SpeechRecognizer;
+import android.view.View;
+import android.widget.TextView;
 
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -19,6 +22,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowSpeechRecognizer;
 import org.robolectric.util.ReflectionHelpers;
@@ -32,8 +36,10 @@ import dev.mobilecodex.app.core.Texts;
 
 import static dev.mobilecodex.app.core.Json.obj;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 29, application = Application.class)
@@ -67,6 +73,71 @@ public class AssistantEntryActivityTest {
         MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
         Engine engine = app.engine();
         List<String> turns = new ArrayList<>();
+        configureVoiceFixture(app, turns);
+        Shadows.shadowOf(app).grantPermissions(app.getPackageName() + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION");
+        var service = Robolectric.buildService(PhoneUseService.class).create();
+        service.get().onServiceConnected();
+
+        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
+        try {
+            var speech = beginListening(activity, engine);
+            speech.triggerOnPartialResults(recognized("Open settings"));
+            assertTrue(turns.isEmpty());
+            speech.triggerOnResults(recognized("Open settings"));
+            assertTrue(activity.get().isFinishing());
+            assertTrue(turns.isEmpty());
+
+            activity.pause().stop();
+            drain(engine);
+            assertEquals(List.of("Open settings"), turns);
+        } finally {
+            activity.destroy();
+            service.destroy();
+            engine.io.shutdownNow();
+        }
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void disconnectedAccessibilityKeepsTheReplyInTheAssistantCard() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        List<String> turns = new ArrayList<>();
+        configureVoiceFixture(app, turns);
+        assertFalse(PhoneUseService.status(app).optBoolean("connected"));
+
+        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
+        try {
+            var speech = beginListening(activity, engine);
+            speech.triggerOnResults(recognized("Show mandarina"));
+            drain(engine);
+            assertFalse(activity.get().isFinishing());
+            assertEquals(List.of("Show mandarina"), turns);
+
+            String requestId = ReflectionHelpers.getField(activity.get(), "localReplyRequest");
+            assertFalse(requestId.isBlank());
+            TextView words = ReflectionHelpers.getField(activity.get(), "words");
+            String pendingText = words.getText().toString();
+            emitAssistantReply(engine, "another-request", "wrong answer");
+            assertEquals(pendingText, words.getText().toString());
+
+            emitAssistantReply(engine, requestId, "Mandarina\nSegunda línea");
+            assertEquals("Mandarina\nSegunda línea", words.getText().toString());
+            assertEquals(View.VISIBLE, words.getVisibility());
+            assertFalse(activity.get().isFinishing());
+            assertEquals(List.of("Show mandarina"), turns);
+
+            ArrayList<View> controls = new ArrayList<>();
+            activity.get().getWindow().getDecorView().findViewsWithText(controls,
+                activity.get().getString(R.string.assistant_read_result), View.FIND_VIEWS_WITH_TEXT);
+            assertTrue(controls.stream().anyMatch(View::isShown));
+        } finally {
+            activity.pause().stop().destroy();
+            engine.io.shutdownNow();
+        }
+    }
+
+    private static void configureVoiceFixture(MobileCodexApp app, List<String> turns) {
+        Engine engine = app.engine();
         ReflectionHelpers.setField(engine, "account", obj("type", "chatgpt"));
         ReflectionHelpers.setField(engine, "autoRestorePaused", true);
         engine.setTestTransport((method, params) -> switch (method) {
@@ -84,28 +155,33 @@ public class AssistantEntryActivityTest {
         speechService.serviceInfo.name = "Speech";
         Shadows.shadowOf(app.getPackageManager()).addResolveInfoForIntent(new Intent(RecognitionService.SERVICE_INTERFACE), speechService);
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO);
+    }
 
-        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
-        try {
-            activity.windowFocusChanged(true);
-            engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
-            var speech = Shadows.shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer());
-            speech.triggerOnReadyForSpeech(new Bundle());
-            Bundle words = new Bundle();
-            words.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, new ArrayList<>(List.of("Open settings")));
-            speech.triggerOnPartialResults(words);
-            assertTrue(turns.isEmpty());
-            speech.triggerOnResults(words);
-            assertTrue(activity.get().isFinishing());
-            assertTrue(turns.isEmpty());
+    private static ShadowSpeechRecognizer beginListening(ActivityController<AssistantEntryActivity> activity,
+            Engine engine) throws Exception {
+        activity.windowFocusChanged(true);
+        drain(engine);
+        var speech = Shadows.shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+        speech.triggerOnReadyForSpeech(new Bundle());
+        return speech;
+    }
 
-            activity.pause().stop();
-            engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
-            assertEquals(List.of("Open settings"), turns);
-        } finally {
-            activity.destroy();
-            engine.io.shutdownNow();
-        }
+    private static Bundle recognized(String text) {
+        Bundle words = new Bundle();
+        words.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, new ArrayList<>(List.of(text)));
+        return words;
+    }
+
+    private static void emitAssistantReply(Engine engine, String requestId, String text) throws Exception {
+        engine.io.submit(() -> {
+            ReflectionHelpers.callInstanceMethod(engine, "event", from(String.class, "assistant.reply"),
+                from(JSONObject.class, obj("requestId", requestId, "text", text)));
+        }).get(5, TimeUnit.SECONDS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static void drain(Engine engine) throws Exception {
+        engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 }
