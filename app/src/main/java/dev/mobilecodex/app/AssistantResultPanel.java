@@ -43,16 +43,19 @@ final class AssistantResultPanel implements Engine.Ui {
         speech = new AssistantSpeech(service);
     }
 
-    void begin(String id) {
+    boolean begin(String id) {
         cancelControl();
         speech.stop();
         requestId = id;
         text = "";
         waiting = true;
+        listening = false;
         dismissed = false;
         hiddenForControl = false;
-        engine.observe(this);
         render();
+        if (card == null) return false;
+        engine.observe(this);
+        return true;
     }
 
     void listening(boolean active) {

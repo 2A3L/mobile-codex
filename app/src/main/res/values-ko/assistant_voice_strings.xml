@@ -26,4 +26,5 @@
     <string name="assistant_read_result">소리 내어 읽기</string>
     <string name="assistant_close_result">어시스턴트 답변 닫기</string>
     <string name="assistant_empty_result">응답 없이 요청이 종료됐어요.</string>
+    <string name="assistant_local_card_control_paused">어시스턴트 카드가 화면에 표시되는 동안 휴대폰 제어가 일시 중지됩니다.</string>
 </resources>

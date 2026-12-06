@@ -29,6 +29,7 @@ import static dev.mobilecodex.app.core.Json.obj;
 public final class AssistantEntryActivity extends Activity implements Engine.Ui {
     private static final int MICROPHONE_REQUEST = 1;
     private static final int PRIMARY = 0xfff1f6f7, SECONDARY = 0xffafbfca, ACCENT = 0xff93ebd4;
+    private static AssistantEntryActivity visibleLocalCard;
     private InlineDictation dictation;
     private Engine engine;
     private AssistantSpeech localSpeech;
@@ -80,6 +81,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (!localReplyRequest.isEmpty() || !localReply.isEmpty()) visibleLocalCard = this;
         listenWhenFocused();
         presentLocalApproval();
         if (readReplyOnFocus) speakLocalReply();
@@ -186,7 +188,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     }
 
     private void sendOnCard(JSONObject args, String requestId) {
-        // Keep the voice card usable when Android has disconnected accessibility.
+        visibleLocalCard = this;
         localReplyRequest = requestId;
         status.setText(R.string.assistant_processing);
         words.setVisibility(View.GONE);
@@ -264,6 +266,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
 
     @Override protected void onStop() {
         super.onStop();
+        if (visibleLocalCard == this) visibleLocalCard = null;
         if (!askingPermission || isFinishing()) resumeResult();
         JSONObject args = outgoing;
         outgoing = null;
@@ -296,6 +299,8 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         resultPaused = false;
         PhoneUseService.assistantListening(false);
     }
+
+    static boolean localCardVisible() { return visibleLocalCard != null; }
 
     private void showError(String message) {
         status.setText(R.string.assistant_try_again);

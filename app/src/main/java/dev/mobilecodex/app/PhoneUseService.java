@@ -73,9 +73,9 @@ public final class PhoneUseService extends AccessibilityService {
                 new IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
             service.assistantResult = new AssistantResultPanel(service, engine);
         }
-        service.assistantResult.listening(true);
-        service.assistantResult.begin(requestId);
-        return true;
+        if (service.assistantResult.begin(requestId)) return true;
+        service.closeAssistantResult();
+        return false;
     }
     static void failAssistantResult(String requestId, String error) {
         PhoneUseService service = instance;
@@ -472,6 +472,7 @@ public final class PhoneUseService extends AccessibilityService {
     private void requireAutomationView() throws IOException {
         if (getApplication() instanceof MobileCodexApp app && app.engine().assistantApprovalVisible())
             throw new IOException(getString(R.string.phone_external_in_progress));
+        if (AssistantEntryActivity.localCardVisible()) throw new IOException(getString(R.string.assistant_local_card_control_paused));
         if (AssistantIntegrationsSettings.editing()) throw new IOException(getString(R.string.phone_external_settings_secure));
         if (VoiceInput.active()) throw new IOException(t("사용자가 음성 입력 중입니다. 인식이 끝날 때까지 화면 읽기·조작을 기다려 주세요."));
         if (floatingChat != null && floatingChat.editing()) throw new IOException(t("플로팅 대화창에서 사용자가 입력 중입니다. 창을 접거나 지시를 보낼 때까지 화면 읽기·조작을 기다려 주세요."));

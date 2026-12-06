@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import android.Manifest;
+import android.accessibilityservice.AccessibilityService;
 import android.app.Application;
 import android.os.PowerManager;
 import android.content.Intent;
@@ -13,6 +14,7 @@ import android.os.Looper;
 import android.speech.RecognitionService;
 import android.speech.SpeechRecognizer;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -30,9 +32,13 @@ import org.robolectric.util.ReflectionHelpers;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -44,6 +50,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 
@@ -142,6 +149,72 @@ public class AssistantEntryActivityTest {
             assertTrue(controls.stream().anyMatch(View::isShown));
         } finally {
             activity.pause().stop().destroy();
+            engine.io.shutdownNow();
+        }
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void rejectedAccessibilityOverlayKeepsTheAssistantCardAndSendsOnlyOnce() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        List<String> turns = new ArrayList<>();
+        configureVoiceFixture(app, turns);
+        Shadows.shadowOf(app).grantPermissions(app.getPackageName() + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION");
+        var service = Robolectric.buildService(PhoneUseService.class).create();
+        service.get().onServiceConnected();
+        Shadows.shadowOf(app.getSystemService(PowerManager.class)).setIsInteractive(true);
+        assertTrue(service.get().enableFromUi(() -> true));
+        assertTrue(PhoneUseService.status(app).optBoolean("enabled"));
+        WindowManager windows = service.get().getSystemService(WindowManager.class);
+        List<Integer> rejectedWindows = new ArrayList<>();
+        WindowManager unavailable = (WindowManager) Proxy.newProxyInstance(WindowManager.class.getClassLoader(),
+            new Class<?>[]{WindowManager.class}, (proxy, method, args) -> {
+                if (method.getName().equals("addView")) {
+                    rejectedWindows.add(((WindowManager.LayoutParams) args[1]).type);
+                    throw new WindowManager.BadTokenException("Fixture denied the accessibility overlay");
+                }
+                return method.invoke(windows, args);
+            });
+        ReflectionHelpers.setField(service.get(), "mWindowManager", unavailable);
+        Intent screenOff = new Intent(Intent.ACTION_SCREEN_OFF);
+        var receivers = Shadows.shadowOf(app).getReceiversForIntent(screenOff);
+
+        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
+        try {
+            beginListening(activity, engine).triggerOnResults(recognized("Show mandarina"));
+            drain(engine);
+            assertEquals(List.of(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY), rejectedWindows);
+            assertNull(ReflectionHelpers.getField(service.get(), "assistantResult"));
+            assertEquals(receivers, Shadows.shadowOf(app).getReceiversForIntent(screenOff));
+            assertFalse(activity.get().isFinishing());
+            assertEquals(List.of("Show mandarina"), turns);
+
+            Future<JSONObject> blocked = engine.io.submit(() -> PhoneUseService.execute(app, "mobile_phone_action", obj("action", "home")));
+            dispatchPostedTasks(blocked);
+            ExecutionException failure = assertThrows(ExecutionException.class, () -> blocked.get(1, TimeUnit.SECONDS));
+            Throwable cause = failure.getCause().getCause();
+            assertTrue(cause instanceof IOException);
+            assertEquals(app.getString(R.string.assistant_local_card_control_paused), cause.getMessage());
+            assertTrue(Shadows.shadowOf(service.get()).getGlobalActionsPerformed().isEmpty());
+
+            String requestId = ReflectionHelpers.getField(activity.get(), "localReplyRequest");
+            assertFalse(requestId.isBlank());
+            emitAssistantReply(engine, requestId, "Mandarina en el asistente");
+            TextView words = ReflectionHelpers.getField(activity.get(), "words");
+            assertTrue(words.isShown());
+            assertEquals("Mandarina en el asistente", words.getText().toString());
+
+            activity.pause().stop();
+            drain(engine);
+            assertEquals(List.of("Show mandarina"), turns);
+            assertTrue(PhoneUseService.status(app).optBoolean("enabled"));
+            Future<JSONObject> allowed = engine.io.submit(() -> PhoneUseService.execute(app, "mobile_phone_action", obj("action", "home")));
+            dispatchPostedTasks(allowed);
+            assertTrue(allowed.get(1, TimeUnit.SECONDS).getBoolean("success"));
+            assertEquals(List.of(AccessibilityService.GLOBAL_ACTION_HOME), Shadows.shadowOf(service.get()).getGlobalActionsPerformed());
+        } finally {
+            activity.destroy();
+            service.destroy();
             engine.io.shutdownNow();
         }
     }
@@ -252,5 +325,13 @@ public class AssistantEntryActivityTest {
     private static void drain(Engine engine) throws Exception {
         engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static void dispatchPostedTasks(Future<?> task) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (!task.isDone() && System.nanoTime() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(2);
+        }
     }
 }

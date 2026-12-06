@@ -22,6 +22,7 @@
     <string name="assistant_mic_denied">Allow microphone access to speak to Codex.</string>
     <string name="assistant_cancel">Cancel voice request</string>
     <string name="assistant_enable_control">Allow phone control</string>
+    <string name="assistant_local_card_control_paused">Phone control is paused while this assistant card is on screen.</string>
     <string name="assistant_write">Type instead</string>
     <string name="assistant_read_result">Read aloud</string>
     <string name="assistant_close_result">Close assistant response</string>
