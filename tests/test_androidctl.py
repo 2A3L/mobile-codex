@@ -1,0 +1,91 @@
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import unittest
+import uuid
+
+
+CLIENT = Path(__file__).parents[1] / "app/src/main/assets/androidctl/androidctl.py"
+SESSION = "0fccade3-2293-495b-8ba2-f54ea6b10f20"
+
+
+def tool_reply(text, success=True, *extra_items):
+    return {"result": {"success": success, "contentItems": [{"type": "inputText", "text": text}, *extra_items]}}
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Abstract UNIX sockets require Linux")
+class AndroidControlClientTests(unittest.TestCase):
+    def invoke(self, command, arguments, reply):
+        name = "androidctl-test-" + uuid.uuid4().hex
+        invocation = [sys.executable, str(CLIENT), "--socket", name, "--session", SESSION, command]
+        if arguments is not None:
+            invocation.append(arguments)
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind("\0" + name)
+            listener.listen(1)
+            listener.settimeout(5)
+            with subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as client:
+                try:
+                    connection, _ = listener.accept()
+                    with connection, connection.makefile("rb") as stream:
+                        connection.settimeout(5)
+                        request = stream.readline()
+                        self.assertTrue(request.endswith(b"\n"))
+                        response = (json.dumps(reply) + "\n").encode() if isinstance(reply, dict) else reply
+                        try:
+                            connection.sendall(response)
+                        except BrokenPipeError:
+                            pass  # The client can reject an oversized response before the final write.
+                    output, error = client.communicate(timeout=5)
+                finally:
+                    if client.poll() is None:
+                        client.kill()
+            self.assertNotIn(SESSION, output + error)
+            return json.loads(request), client.returncode, output, error
+
+    def test_screen_uses_tree_by_default_and_keeps_explicit_image(self):
+        screen = {"snapshotId": "snapshot", "nodes": [{"text": "Opciones de navegación"}]}
+        request, rc, output, error = self.invoke("screen", None, tool_reply(json.dumps(screen)))
+        self.assertEqual(request, {"session": SESSION, "command": "screen", "arguments": {"screenshot": False}})
+        self.assertEqual((rc, json.loads(output), error), (0, screen, ""))
+
+        image = {"type": "inputImage", "imageUrl": "data:image/jpeg;base64,/9j/2Q=="}
+        request, rc, output, error = self.invoke("screen", '{"screenshot":true}', tool_reply(json.dumps(screen), True, image))
+        self.assertTrue(request["arguments"]["screenshot"])
+        self.assertEqual((rc, json.loads(output), error), (0, {**screen, "imageUrl": image["imageUrl"]}, ""))
+
+    def test_failed_dispatch_is_nonzero_and_preserves_action_result(self):
+        action = {"action": "set_text", "snapshotId": "snapshot", "nodeId": "node", "text": "Pingüino\n山"}
+        outcome = {"accepted": False, "reason": "Android rejected the action"}
+        request, rc, output, error = self.invoke("action", json.dumps(action, ensure_ascii=False), tool_reply(json.dumps(outcome)))
+        self.assertEqual(request["arguments"], action)
+        self.assertEqual((rc, json.loads(output), error), (1, outcome, ""))
+
+    def test_errors_are_nonzero_and_do_not_leak_the_session(self):
+        for response in ({"error": "Denied " + SESSION}, tool_reply("Denied " + SESSION, False)):
+            with self.subTest(response=response):
+                request, rc, output, error = self.invoke("status", None, response)
+                self.assertEqual(request["arguments"], {})
+                self.assertEqual((rc, output, json.loads(error)), (1, "", {"error": "Denied [redacted]"}))
+
+    def test_rejects_malformed_or_oversized_responses(self):
+        for response in (b"{}", b"\xff\n", b"invalid\n", b"x" * (8 * 1024 * 1024 + 1)):
+            with self.subTest(size=len(response)):
+                _, rc, output, error = self.invoke("status", None, response)
+                self.assertEqual((rc, output), (1, ""))
+                self.assertTrue(error)
+
+    def test_rejects_invalid_or_oversized_requests_before_connecting(self):
+        for arg in ("[]", '{"x":NaN}', '{"text":"' + "á" * 22500 + '"}'):
+            with self.subTest(size=len(arg)):
+                command = [sys.executable, str(CLIENT), "--socket", "no-server", "--session", SESSION, "action", arg]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("JSON object" if len(arg) < 100 else "size limit", result.stderr)
+                self.assertNotIn(SESSION, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

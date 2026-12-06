@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import android.app.Application;
 import android.os.PowerManager;
+import android.os.SystemClock;
 
 import org.json.JSONObject;
 import org.junit.After;
@@ -17,9 +18,11 @@ import org.robolectric.util.ReflectionHelpers;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
@@ -118,6 +121,33 @@ public class EngineAssistantControlTest {
         status(1);
         assertFalse(readStatus(1).getBoolean("enabled"));
         assertTrue(prompts.isEmpty());
+    }
+
+    @Test public void cliStatusRequiresTheActiveTurnAndOriginalConsent() throws Exception {
+        startVoiceTurn();
+        engine.io.submit(() -> {
+            gate.enable();
+            String local = ReflectionHelpers.getField(engine, "threadId");
+            AccountProfiles profiles = ReflectionHelpers.getField(engine, "accountProfiles");
+            String token = UUID.randomUUID().toString();
+            long deadline = SystemClock.elapsedRealtime() + 10_000;
+            ReflectionHelpers.setField(engine, "phoneCliLease", new Engine.PhoneCliLease(token, rpc, local, "remote", "turn", "",
+                profiles.activeKey(), PhoneUseService.cliConsent(), deadline));
+
+            assertTrue(engine.runPhoneCli(token, "mobile_phone_status", obj(), deadline).getBoolean("success"));
+            assertThrows(IOException.class, () -> engine.runPhoneCli("foreign", "mobile_phone_status", obj(), deadline));
+            assertThrows(IOException.class, () -> engine.runPhoneCli(token, "mobile_phone_status", obj(), 0));
+            Map<String, String> turns = ReflectionHelpers.getField(engine, "runningTurns");
+            turns.put(local, "next-turn");
+            assertThrows(IOException.class, () -> engine.runPhoneCli(token, "mobile_phone_status", obj(), deadline));
+            turns.put(local, "turn");
+            gate.stop();
+            gate.enable();
+            IOException stopped = assertThrows(IOException.class,
+                () -> engine.runPhoneCli(token, "mobile_phone_status", obj(), deadline));
+            assertTrue(stopped.getMessage().contains("stopped"));
+            return null;
+        }).get(5, TimeUnit.SECONDS);
     }
 
     private void startVoiceTurn() throws Exception {

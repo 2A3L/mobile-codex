@@ -101,6 +101,10 @@ public final class Engine {
     /** Turn ids are scoped to their server thread. The UI may move to another
      * conversation while an earlier thread continues in the same app-server. */
     private final Map<String, String> runningTurns = new HashMap<>();
+    private AndroidPhoneCli phoneCli;
+    private PhoneCliLease phoneCliLease;
+    record PhoneCliLease(String token, RpcClient connection, String local, String remote, String turn,
+            String workspace, String account, PhoneUseService.CliConsent consent, long expires) {}
     private AssistantTurn assistantTurn;
     private volatile AssistantControl assistantControl;
     private AssistantControlPrompt assistantControlPrompt = PhoneUseService::requestAssistantControl;
@@ -136,6 +140,7 @@ public final class Engine {
         "This turn comes from the Android system voice assistant. Your final reply is shown in a visible card over the current phone app and read aloud. "
         + "Carry out requests to act on the phone with the Android tools and report what happened briefly. "
         + "For actions on the phone, call mobile_phone_status before acting. When accessibility is connected, the voice assistant can ask for phone control through its native consent panel in the same turn; wait for the tool result before proceeding. If the user declines, respect that decision. "
+        + "If the task combines terminal work such as SSH with Android actions, use the androidctl argv returned by mobile_phone_status in the local Codex shell. "
         + "If the user only wants specific text displayed on the phone screen, put exactly that text in your final reply, with no quotes, markup or explanation. "
         + "The app displays the final reply on the screen. If the user identifies another app or editable field as the destination, use the phone tools to enter the text there.";
     private final Map<String, ConsultGrant> consultGrants = new HashMap<>();
@@ -1170,6 +1175,7 @@ public final class Engine {
     }
     private void clearActive() {
         cancelAssistantControl();
+        phoneCliLease = null;
         cancelExternalPhoneAction(threadId);
         stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("연결됨");
     }
@@ -1228,6 +1234,11 @@ public final class Engine {
     void reconcileService() { if (!io.isShutdown()) io.execute(this::stopServiceIfIdle); }
     private void clearRunningState() {
         finishAssistantTurn("The assistant connection ended.");
+        phoneCliLease = null;
+        if (phoneCli != null) {
+            try { phoneCli.close(); } catch (IOException ignored) {}
+            phoneCli = null;
+        }
         cancelExternalPhoneAction(null);
         externalPhoneAttempts.clear();
         clearLive("runtimeStopped");
@@ -2514,6 +2525,7 @@ public final class Engine {
     private void resume(String id) throws Exception {
         if (!id.equals(threadId)) {
             cancelAssistantControl();
+            phoneCliLease = null;
             stopLive();
         }
         for (int i = 0; i < sessions.length(); i++) {
@@ -2836,6 +2848,7 @@ public final class Engine {
                     finishConsultation(pendingConsultation, "cancelled", t("원래 Codex 작업이 종료되어 Pro 문의를 취소했습니다."), null);
                 consultGrants.remove(eventThreadId);
                 if (!eventThreadId.isBlank()) runningTurns.remove(eventThreadId);
+                if (phoneCliLease != null && phoneCliLease.local().equals(eventThreadId)) phoneCliLease = null;
                 if (target != null) target.put("approvalPending", false);
                 syncCurrentTurn();
                 JSONObject turn = p.optJSONObject("turn");
@@ -3006,7 +3019,11 @@ public final class Engine {
                 requestExternalPhoneAction(connection, requestThreadId, p.optString("turnId"), tool, args, toolReply);
                 return;
             }
-            if (tool.equals("mobile_phone_status") && requestAssistantControl(connection, id, p)) return;
+            if (tool.equals("mobile_phone_status")) {
+                if (!requestAssistantControl(connection, id, p)) connection.respond(id,
+                    phoneStatusForTurn(connection, requestThreadId, p.optString("threadId"), p.optString("turnId")));
+                return;
+            }
             if (tool.equals("mobile_delete")) {
                 String requestTurn = p.optString("turnId");
                 if (connection != rpc || requestTurn.isBlank() || !requestTurn.equals(runningTurns.get(requestThreadId)))
@@ -3042,13 +3059,69 @@ public final class Engine {
     }
     private JSONObject executePhoneTool(String tool, JSONObject args) throws Exception {
         if (tool.equals("mobile_phone_status"))
-            return ToolCatalog.result(true, PhoneUseService.status(context)
-                .put("externalIntegrations", ExternalPhoneActions.status(context)).toString());
+            return ToolCatalog.result(true, phoneStatus().toString());
         if (externalPhoneAction != null)
             throw new IOException(context.getString(R.string.phone_external_in_progress));
         if (tool.equals("mobile_phone_play_audio"))
             args = obj("contentUri", documents.audioUri(args.getString("path")).toString());
         return PhoneUseService.execute(context, tool, args);
+    }
+    private JSONObject phoneStatus() throws Exception {
+        return PhoneUseService.status(context).put("externalIntegrations", ExternalPhoneActions.status(context));
+    }
+    private boolean inPhoneCliScope(RpcClient connection, String local, String remote, String turn) {
+        return connection != null && connection == rpc && !connection.isClosed() && processRelease == null &&
+            !loginInProgress && processHome.equals(codexHome.root()) && group == null && liveRemote.isBlank() &&
+            !permissionMode.equals("read-only") && externalPhoneAction == null && !local.isBlank() && local.equals(threadId) &&
+            !turn.isBlank() && turn.equals(runningTurns.get(local)) && !remote.isBlank() && remote.equals(activeCodexThreadId());
+    }
+    private JSONObject phoneStatusForTurn(RpcClient connection, String local, String remote, String turn) throws Exception {
+        JSONObject value = phoneStatus();
+        if (value.optBoolean("enabled") && inPhoneCliScope(connection, local, remote, turn)) {
+            try {
+                PhoneUseService.CliConsent consent = PhoneUseService.cliConsent();
+                consent.check();
+                String key = accountProfiles.activeKey();
+                String workspace = active.optString("workspaceKey");
+                if (workspace.equals(documents.key())) {
+                    if (phoneCli == null) phoneCli = new AndroidPhoneCli(context, this::dispatchPhoneCli);
+                    PhoneCliLease lease = phoneCliLease;
+                    if (lease == null || lease.connection() != connection || !lease.local().equals(local) ||
+                            !lease.remote().equals(remote) || !lease.turn().equals(turn) || !lease.consent().equals(consent) ||
+                            !lease.account().equals(key) || !lease.workspace().equals(workspace) ||
+                            lease.expires() <= SystemClock.elapsedRealtime()) {
+                        lease = new PhoneCliLease(UUID.randomUUID().toString(), connection, local, remote, turn, workspace,
+                            key, consent, SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(5));
+                        phoneCliLease = lease;
+                    }
+                    value.put("androidctl", phoneCli.connection(lease.token()));
+                }
+            } catch (IOException | IllegalStateException unavailable) { /* The direct phone tools remain available. */ }
+        }
+        return ToolCatalog.result(true, value.toString());
+    }
+    private JSONObject dispatchPhoneCli(String token, String tool, JSONObject arguments, long deadline) throws Exception {
+        Future<JSONObject> request = io.submit(() -> runPhoneCli(token, tool, arguments, deadline));
+        try { return request.get(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS); }
+        catch (TimeoutException timeout) { throw new IOException("Android command timed out. Inspect the screen before retrying."); }
+        catch (ExecutionException error) {
+            Throwable cause = unwrap(error);
+            if (cause instanceof Exception exception) throw exception;
+            throw error;
+        } finally { request.cancel(false); }
+    }
+    JSONObject runPhoneCli(String token, String tool, JSONObject arguments, long deadline) throws Exception {
+        PhoneCliLease lease = phoneCliLease;
+        long now = SystemClock.elapsedRealtime();
+        if (lease == null || deadline <= now || lease.expires() <= now || !lease.token().equals(token) ||
+                !inPhoneCliScope(lease.connection(), lease.local(), lease.remote(), lease.turn()) ||
+                !lease.workspace().equals(documents.key()) || !lease.workspace().equals(active.optString("workspaceKey")) ||
+                !lease.account().equals(accountProfiles.activeKey()))
+            throw new IOException("Android command session expired or is outside the active turn. Call mobile_phone_status again.");
+        try { lease.consent().check(); }
+        catch (IllegalStateException stopped) { throw new IOException("Android phone control was stopped. Call mobile_phone_status again."); }
+        if (tool.equals("mobile_phone_status")) return ToolCatalog.result(true, phoneStatus().toString());
+        return lease.consent().execute(tool, arguments, Math.min(deadline, lease.expires()), () -> !lease.connection().isClosed());
     }
     private boolean inAssistantControlScope(RpcClient connection, AssistantTurn turn) {
         return connection != null && connection == rpc && !connection.isClosed() &&
@@ -3096,7 +3169,8 @@ public final class Engine {
         try {
             if (pending.connection.isClosed()) return;
             JSONObject response = approved && inAssistantControlScope(pending.connection, pending.turn)
-                ? executePhoneTool("mobile_phone_status", obj()) : pending.originalStatus;
+                ? phoneStatusForTurn(pending.connection, pending.turn.localThread, pending.turn.remoteThread, pending.turn.turnId)
+                : pending.originalStatus;
             pending.connection.respond(pending.id, response);
         } catch (Exception error) {
             try { pending.connection.respond(pending.id, ToolCatalog.result(false, unwrap(error).getMessage())); }

@@ -271,6 +271,23 @@ public final class PhoneUseService extends AccessibilityService {
             }
         }
     }
+    record CliConsent(PhoneUseService service, long ticket) {
+        void check() throws IOException {
+            if (service != instance) throw new IOException("Android Accessibility disconnected.");
+            service.gate.check(ticket);
+            service.requireUnlocked();
+        }
+        JSONObject execute(String tool, JSONObject args, long deadline, BooleanSupplier connected) throws Exception {
+            return service.execute(tool, args, ticket, deadline, connected);
+        }
+    }
+
+    static CliConsent cliConsent() throws IOException {
+        PhoneUseService service = instance;
+        if (service == null) throw new IOException("Android Accessibility disconnected.");
+        return new CliConsent(service, service.gate.ticket());
+    }
+
     static JSONObject execute(Context context, String tool, JSONObject args) throws Exception {
         if (tool.equals("mobile_phone_status")) return ToolCatalog.result(true, status(context).toString());
         if (tool.equals("mobile_phone_now_playing")) {
@@ -279,37 +296,42 @@ public final class PhoneUseService extends AccessibilityService {
         }
         PhoneUseService service = instance;
         if (service == null) throw new IOException(t("접근성 서비스가 연결되어 있지 않습니다. 설정 → 도구 → 접근성 설정을 열어 주세요."));
-        long ticket = service.gate.ticket(); CompletableFuture<JSONObject> future = new CompletableFuture<>();
-        service.pending.add(future);
-        service.main.post(() -> {
+        return service.execute(tool, args, service.gate.ticket(), SystemClock.elapsedRealtime() + 12_000, () -> true);
+    }
+
+    private JSONObject execute(String tool, JSONObject args, long ticket, long deadline, BooleanSupplier connected) throws Exception {
+        CompletableFuture<JSONObject> future = new CompletableFuture<>();
+        pending.add(future);
+        main.post(() -> {
             try {
-                if (future.isDone()) return;
-                service.gate.check(ticket); service.requireUnlocked();
-                if (service.assistantResult != null &&
+                if (future.isDone() || SystemClock.elapsedRealtime() >= deadline) return;
+                if (!connected.getAsBoolean()) throw new IOException("The Codex connection ended before the Android command ran.");
+                new CliConsent(this, ticket).check();
+                if (assistantResult != null &&
                     (tool.equals("mobile_phone_screen") || tool.equals("mobile_phone_action")))
-                    service.assistantResult.hideWhileActing();
+                    assistantResult.hideWhileActing();
                 switch (tool) {
-                    case "mobile_phone_apps" -> service.success(future, ticket, service.apps());
-                    case "mobile_phone_screen" -> service.observe(args, ticket, future);
-                    case "mobile_phone_action" -> service.act(args, ticket, future);
+                    case "mobile_phone_apps" -> success(future, ticket, apps());
+                    case "mobile_phone_screen" -> observe(args, ticket, future);
+                    case "mobile_phone_action" -> act(args, ticket, future);
                     case "mobile_phone_compose_email", "mobile_phone_play_audio", "mobile_phone_open_music" -> {
-                        service.requireAutomationView();
+                        requireAutomationView();
                         JSONObject result = switch (tool) {
-                            case "mobile_phone_compose_email" -> PhoneIntegrations.composeEmail(service,
+                            case "mobile_phone_compose_email" -> PhoneIntegrations.composeEmail(this,
                                 args.getString("recipient"), args.getString("subject"), args.getString("body"));
-                            case "mobile_phone_play_audio" -> PhoneIntegrations.playAudio(service, args.getString("contentUri"));
-                            default -> PhoneIntegrations.openMusic(service, args.optString("package"));
+                            case "mobile_phone_play_audio" -> PhoneIntegrations.playAudio(this, args.getString("contentUri"));
+                            default -> PhoneIntegrations.openMusic(this, args.optString("package"));
                         };
-                        service.invalidate();
-                        service.success(future, ticket, result);
+                        invalidate();
+                        success(future, ticket, result);
                     }
                     default -> throw new IOException(t("알 수 없는 휴대폰 도구입니다."));
                 }
             } catch (Exception e) { future.completeExceptionally(e); }
         });
-        try { return future.get(12, TimeUnit.SECONDS); }
+        try { return future.get(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS); }
         catch (TimeoutException e) { throw new IOException(t("휴대폰 응답 시간이 초과되었습니다. 실행 여부를 화면에서 확인해 주세요."), e); }
-        finally { future.cancel(false); service.pending.remove(future); }
+        finally { future.cancel(false); pending.remove(future); }
     }
     private void success(CompletableFuture<JSONObject> future, long ticket, JSONObject value) {
         try { gate.check(ticket); future.complete(ToolCatalog.result(true, value.toString())); }
