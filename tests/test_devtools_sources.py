@@ -22,7 +22,9 @@ class CorrespondingSourcesTests(unittest.TestCase):
                 'sources': [record('c'), record('d')],
             }]}
             (root / 'tools/devtools-lock.json').write_text(json.dumps(lock))
-            for name in ['prepare_devtools.py', 'prepare_devtools_sources.py', 'build_native.py', 'requirements-devtools.txt']:
+            ssh_lock = {'recipeArchive': record('e'), 'packages': [{'name': 'openssh', 'sources': [record('f')]}]}
+            (root / 'tools/ssh-client-lock.json').write_text(json.dumps(ssh_lock))
+            for name in ['prepare_devtools.py', 'prepare_ssh_client.py', 'prepare_devtools_sources.py', 'build_native.py', 'requirements-devtools.txt']:
                 (root / 'tools' / name).write_text('fixture')
             for name in ['LICENSE', 'THIRD_PARTY_NOTICES.md']:
                 (root / name).write_text('license fixture')
@@ -35,9 +37,12 @@ class CorrespondingSourcesTests(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 self.assertEqual(archive.read('LICENSE').decode(), 'license fixture')
                 self.assertIn('THIRD_PARTY_NOTICES.md', archive.namelist())
+                self.assertEqual(json.loads(archive.read('ssh-client-lock.json')), ssh_lock)
+                self.assertIn('tools/prepare_ssh_client.py', archive.namelist())
                 records = json.loads(archive.read('SOURCES.json'))
                 self.assertEqual({r['name'] for r in records}, {
                     'termux-build-recipes', 'readline-build-recipes', 'readline-0', 'readline-1',
+                    'termux-ssh-build-recipes', 'openssh-0',
                 })
                 for item in records:
                     self.assertEqual(archive.read(item['archive']).decode(), item['url'])

@@ -41,9 +41,10 @@ def fetch(record: dict) -> Path:
 def prepare() -> Path:
     CACHE.mkdir(parents=True, exist_ok=True)
     lock = json.loads((ROOT / 'tools/devtools-lock.json').read_text(encoding='utf-8'))
+    ssh_lock = json.loads((ROOT / 'tools/ssh-client-lock.json').read_text(encoding='utf-8'))
     recipes = lock['recipeArchive']
-    records = [("termux-build-recipes", recipes)]
-    for package in lock['packages']:
+    records = [("termux-build-recipes", recipes), ("termux-ssh-build-recipes", ssh_lock['recipeArchive'])]
+    for package in lock['packages'] + ssh_lock['packages']:
         # A rolling package pool may require updating one binary while keeping
         # the remaining inputs pinned. Include that package's matching recipes
         # as well as the original snapshot, including local patches/build files.
@@ -66,6 +67,7 @@ def prepare() -> Path:
         for notice in ['LICENSE', 'THIRD_PARTY_NOTICES.md']:
             archive.write(ROOT / notice, notice)
         archive.write(ROOT / 'tools/devtools-lock.json', 'devtools-lock.json')
+        archive.write(ROOT / 'tools/ssh-client-lock.json', 'ssh-client-lock.json')
         archive.writestr('SOURCES.json', json.dumps([{'name': name, **record, 'archive': 'archives/' + record['sha256']}
                                                    for name, record in records], indent=2) + '\n')
         archive.writestr('README.txt', 'Corresponding upstream sources and pinned Termux recipes for Mobile Codex development tools.\n'
@@ -76,7 +78,7 @@ def prepare() -> Path:
                          'Individual source archives contain their own copyright and license notices.\n')
         for checksum, path in paths.items():
             archive.write(path, 'archives/' + checksum)
-        for name in ['prepare_devtools.py', 'prepare_devtools_sources.py', 'build_native.py', 'requirements-devtools.txt']:
+        for name in ['prepare_devtools.py', 'prepare_ssh_client.py', 'prepare_devtools_sources.py', 'build_native.py', 'requirements-devtools.txt']:
             archive.write(ROOT / 'tools' / name, 'tools/' + name)
         for path in sorted((ROOT / 'tools/native').glob('*')):
             if path.is_file(): archive.write(path, 'tools/native/' + path.name)

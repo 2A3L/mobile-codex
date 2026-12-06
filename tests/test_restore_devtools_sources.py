@@ -93,6 +93,22 @@ class SourceRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             recovery.verify(self.bundle, self.root, digest, size)
 
+    def test_verified_base_sources_seed_cache_without_publishing_old_bundle(self):
+        digest, size = self.write()
+        (self.root / 'tools/prepare_devtools_sources.py').write_text('updated collector')
+        source = next(n for n in self.members if n.startswith('archives/'))
+        self.assertEqual(recovery.seed_base_sources(self.bundle, self.root, digest, size), 1)
+        cached = self.root / '.runtime-cache/devtools-sources' / source.split('/')[-1]
+        self.assertEqual(cached.read_bytes(), self.members[source])
+        self.assertEqual(recovery.seed_base_sources(self.bundle, self.root, digest, size), 0)
+        self.assertFalse((self.root / 'artifacts').exists())
+        cached.unlink()
+        wrong = self.members | {source: b'wrong source archive'}
+        digest, size = self.write(wrong)
+        with self.assertRaisesRegex(ValueError, 'Internal source SHA-256 mismatch'):
+            recovery.seed_base_sources(self.bundle, self.root, digest, size)
+        self.assertFalse(cached.exists())
+
     def test_restore_atomic_publication_and_cleanup(self):
         digest, size = self.write()
         data = self.bundle.read_bytes()
@@ -114,10 +130,14 @@ class SourceRecoveryTests(unittest.TestCase):
         lock = {'recipeArchive': record, 'packages': [dict(name='legacy', sourceArchive=record['url'], sourceSha256=record['sha256'])]}
         self.assertEqual([r['name'] for r in recovery.records_for(lock)], ['termux-build-recipes', 'legacy-0'])
 
-    def test_original_collector_output_passes_verifier(self):
+    def test_collector_output_including_ssh_passes_verifier(self):
         spec = importlib.util.spec_from_file_location('original_collector', Path(__file__).parents[1] / 'tools/prepare_devtools_sources.py')
         collector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(collector)
+        base = json.loads(self.members['devtools-lock.json'])
+        ssh_lock = {'recipeArchive': base['recipeArchive'], 'packages': []}
+        (self.root / 'tools/ssh-client-lock.json').write_text(json.dumps(ssh_lock))
+        (self.root / 'tools/prepare_ssh_client.py').write_text('ssh collector')
         def fetch(record):
             path = self.root / record['sha256']
             path.write_bytes(self.members['archives/' + record['sha256']])

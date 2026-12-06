@@ -1,0 +1,134 @@
+{
+  "architecture": "aarch64",
+  "packages": [
+    {
+      "architecture": "aarch64",
+      "filename": "pool/main/o/openssh/openssh_10.6p2_aarch64.deb",
+      "files": [
+        "bin/ssh",
+        "bin/ssh-keygen",
+        "libexec/ssh-keysign",
+        "libexec/ssh-pkcs11-helper",
+        "libexec/ssh-sk-helper",
+        "etc/ssh/ssh_config",
+        "share/doc/openssh/copyright"
+      ],
+      "homepage": "https://www.openssh.com/",
+      "license": "BSD",
+      "name": "openssh",
+      "recipe": "https://github.com/termux/termux-packages/blob/17f716cee4da8fe86562241b62d08d8642977efb/packages/openssh/build.sh",
+      "recipeVersion": "10.6p2",
+      "recipeVersionMatches": true,
+      "sha256": "e5db7ee07fe619eec9044f2cd29d7ca49f5ff4c0b5a1dbcdcccfbcb3849077d8",
+      "size": 969908,
+      "sourceArchiveStatus": "complete",
+      "sources": [
+        {
+          "sha256": "9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b",
+          "url": "https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz"
+        }
+      ],
+      "version": "10.6p2"
+    },
+    {
+      "architecture": "aarch64",
+      "filename": "pool/main/k/krb5/krb5_1.22.3_aarch64.deb",
+      "files": [
+        "lib/libcom_err.so.3.0",
+        "lib/libgssapi_krb5.so.2.2",
+        "lib/libk5crypto.so.3.1",
+        "lib/libkrb5.so.3.3",
+        "lib/libkrb5support.so.0.1"
+      ],
+      "homepage": "https://web.mit.edu/kerberos",
+      "license": "custom",
+      "name": "krb5",
+      "recipe": "https://github.com/termux/termux-packages/blob/17f716cee4da8fe86562241b62d08d8642977efb/packages/krb5/build.sh",
+      "recipeVersion": "1.22.3",
+      "recipeVersionMatches": true,
+      "sha256": "2f8b1831df2d00f821d71b44da2babada49097bc71a1ffcd25bcdbeff466564a",
+      "size": 902704,
+      "sourceArchiveStatus": "complete",
+      "sourceNotice": "krb5-1.22.3/NOTICE",
+      "sources": [
+        {
+          "sha256": "fe90af8441ad9fa9b064b8e53077cefb782a96f8a68276b031dc54af1789ff0b",
+          "url": "https://kerberos.org/dist/krb5/1.22/krb5-1.22.3.tar.gz"
+        }
+      ],
+      "version": "1.22.3"
+    },
+    {
+      "architecture": "aarch64",
+      "filename": "pool/main/l/ldns/ldns_1.9.2_aarch64.deb",
+      "files": [
+        "lib/libldns.so",
+        "share/doc/ldns/copyright"
+      ],
+      "homepage": "https://www.nlnetlabs.nl/projects/ldns/",
+      "license": "BSD 3-Clause",
+      "name": "ldns",
+      "recipe": "https://github.com/termux/termux-packages/blob/17f716cee4da8fe86562241b62d08d8642977efb/packages/ldns/build.sh",
+      "recipeVersion": "1.9.2",
+      "recipeVersionMatches": true,
+      "sha256": "fcc8feb86be077e59cb3fd1f05867061ea1e985b11a36d30603ce1cdecd6b68a",
+      "size": 305108,
+      "sourceArchiveStatus": "complete",
+      "sources": [
+        {
+          "sha256": "b524fa21994b6e834200ceb8c27f1b84bda5982fe35706f058196c079db94d5d",
+          "url": "https://www.nlnetlabs.nl/downloads/ldns/ldns-1.9.2.tar.gz"
+        }
+      ],
+      "version": "1.9.2"
+    },
+    {
+      "architecture": "aarch64",
+      "filename": "pool/main/liba/libandroid-glob/libandroid-glob_0.6-3_aarch64.deb",
+      "files": [
+        "lib/libandroid-glob.so",
+        "share/doc/libandroid-glob/copyright"
+      ],
+      "homepage": "https://man7.org/linux/man-pages/man3/glob.3.html",
+      "license": "BSD 3-Clause",
+      "name": "libandroid-glob",
+      "recipe": "https://github.com/termux/termux-packages/blob/17f716cee4da8fe86562241b62d08d8642977efb/packages/libandroid-glob/build.sh",
+      "recipeVersion": "0.6",
+      "recipeVersionMatches": true,
+      "sha256": "2276ae8adedf0db76c2f4ffc94cc4cceb2f4f5d78e021b54e2e046d1233e7826",
+      "size": 7032,
+      "sourceArchiveStatus": "local",
+      "sources": [],
+      "version": "0.6-3"
+    },
+    {
+      "architecture": "aarch64",
+      "filename": "pool/main/libr/libresolv-wrapper/libresolv-wrapper_1.1.8_aarch64.deb",
+      "files": [
+        "lib/libresolv_wrapper.so",
+        "share/doc/libresolv-wrapper/copyright"
+      ],
+      "homepage": "https://cwrap.org/resolv_wrapper.html",
+      "license": "BSD 3-Clause",
+      "name": "libresolv-wrapper",
+      "recipe": "https://github.com/termux/termux-packages/blob/17f716cee4da8fe86562241b62d08d8642977efb/packages/libresolv-wrapper/build.sh",
+      "recipeVersion": "1.1.8",
+      "recipeVersionMatches": true,
+      "sha256": "41c989a4c6f85575ac542ab5d710fead6fec4cb41941f634666a68a765c13370",
+      "size": 11248,
+      "sourceArchiveStatus": "complete",
+      "sources": [
+        {
+          "sha256": "fbc30f77da3e12ecd4ef66ccf5ab77e0b744930ccd89062404082f928a8ec2e0",
+          "url": "https://ftp.samba.org/pub/cwrap/resolv_wrapper-1.1.8.tar.gz"
+        }
+      ],
+      "version": "1.1.8"
+    }
+  ],
+  "recipeArchive": {
+    "sha256": "97cc22f2f08318ed8e903eb29737fe23a3018aa8c79e9b32f85ea5c31fee4d3f",
+    "url": "https://codeload.github.com/termux/termux-packages/tar.gz/17f716cee4da8fe86562241b62d08d8642977efb"
+  },
+  "schema": 1
+}

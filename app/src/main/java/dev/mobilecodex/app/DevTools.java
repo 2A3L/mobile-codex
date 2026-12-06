@@ -39,7 +39,7 @@ final class DevTools {
         JSONArray tools = new JSONArray();
         if (manifest != null) {
             JSONObject versions = manifest.optJSONObject("versions");
-            if (versions != null) for (String[] names : new String[][]{{"python", "Python"}, {"node", "Node.js"}, {"git", "Git"}, {"npm", "npm"}, {"pip", "pip"}})
+            if (versions != null) for (String[] names : new String[][]{{"python", "Python"}, {"node", "Node.js"}, {"git", "Git"}, {"npm", "npm"}, {"pip", "pip"}, {"ssh", "OpenSSH"}})
                 if (versions.has(names[0])) tools.put(obj("name", names[1], "version", versions.optString(names[0])));
         }
         return obj("bundled", manifest != null && loadError.isEmpty(), "prepared", prepared, "tools", tools, "error", loadError);
@@ -142,11 +142,12 @@ final class DevTools {
     }
     JSONObject check(File codexHome, File aliases) throws Exception {
         File root = prepare(); JSONArray checks = new JSONArray(); boolean ok = true;
-        String[][] commands = {
-            {"Python", "python3", "-c", "import sys,ssl,sqlite3,ctypes,zlib,bz2,lzma; assert sqlite3.connect(':memory:').execute('select 1').fetchone()[0]==1; print(sys.version.split()[0]); print(ssl.OPENSSL_VERSION)"},
-            {"Node.js", "node", "-e", "const c=require('node:child_process');console.log(process.version);console.log(c.execFileSync(process.execPath,['-e','process.stdout.write(\"child process OK\")']).toString())"},
-            {"Git", "git", "--version"}, {"npm", "npm", "--version"}, {"pip", "pip", "--version"}
-        };
+        List<String[]> commands = new ArrayList<>(List.of(
+            new String[]{"Python", "python3", "-c", "import sys,ssl,sqlite3,ctypes,zlib,bz2,lzma; assert sqlite3.connect(':memory:').execute('select 1').fetchone()[0]==1; print(sys.version.split()[0]); print(ssl.OPENSSL_VERSION)"},
+            new String[]{"Node.js", "node", "-e", "const c=require('node:child_process');console.log(process.version);console.log(c.execFileSync(process.execPath,['-e','process.stdout.write(\"child process OK\")']).toString())"},
+            new String[]{"Git", "git", "--version"}, new String[]{"npm", "npm", "--version"}, new String[]{"pip", "pip", "--version"}
+        ));
+        if (manifest.getJSONObject("commands").has("ssh")) commands.add(new String[]{"OpenSSH", "ssh", "-V"});
         for (String[] command : commands) {
             List<String> argv = new ArrayList<>(Arrays.asList(command).subList(1, command.length));
             argv.set(0, new File(root, "bin/" + command[1]).getAbsolutePath());

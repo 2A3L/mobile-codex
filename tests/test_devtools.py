@@ -136,7 +136,33 @@ class DevtoolsPackagingTests(unittest.TestCase):
             for name in entries:
                 self.assertIsNone(devtools.elf_info(payload.read(name)), name)
 
-        self.assertEqual(set(manifest["versions"]), {"python", "node", "git", "npm", "pip", "ca-certificates", "proot"})
+        versions = {"python", "node", "git", "npm", "pip", "ca-certificates", "proot"}
+        if manifest.get("sshClientLockSha256"):
+            versions.add("ssh")
+            ssh_lock = devtools.ROOT / "tools/ssh-client-lock.json"
+            self.assertEqual(manifest["sshClientLockSha256"], devtools.sha256_file(ssh_lock))
+            self.assertIn("share/doc/openssh/copyright", entries)
+            self.assertIn("share/doc/krb5/copyright", entries)
+            client_packages = {p["name"] for p in json.loads(ssh_lock.read_text())["packages"]}
+            self.assertEqual(
+                {item["source"] for item in manifest["nativeFiles"].values()
+                 if item["package"] in client_packages and item["source"].startswith("bin/")},
+                {"bin/ssh", "bin/ssh-keygen"},
+            )
+            for name in ("ssh", "ssh-keygen"):
+                self.assertEqual(manifest["commands"][name], manifest["links"]["bin/" + name])
+            self.assertNotIn("bin/sshd", manifest["links"])
+            self.assertNotIn("etc/ssh/sshd_config", entries)
+            if shutil.which("ssh"):
+                with tempfile.TemporaryDirectory() as directory:
+                    config = Path(directory) / "ssh_config"
+                    with zipfile.ZipFile(payload_path) as payload:
+                        config.write_bytes(payload.read("etc/ssh/ssh_config"))
+                    args = ["ssh", "-G", "-T", "-F", str(config), "127.0.0.1"]
+                    result = subprocess.check_output(args, env={**os.environ, "HOME": directory}, text=True)
+                    self.assertIn("stricthostkeychecking ask\n", result)
+                    self.assertIn("userknownhostsfile " + directory + "/.ssh/known_hosts ", result)
+        self.assertEqual(set(manifest["versions"]), versions)
         self.assertEqual(manifest["commands"]["node"]["native"], "libnode.so")
         self.assertEqual(manifest["commands"]["python3"]["native"], "libpython3.so")
         self.assertEqual(manifest["prefixVirtualization"]["requiredNative"], "libmc_exec.so")

@@ -118,20 +118,20 @@ jobs:
             app/src/main/jniLibs/
             app/src/main/assets/runtime/
             app/src/main/assets/devtools/
-          key: prepared-runtime-v1-${{ runner.os }}-ndk28.2.13676358-${{ hashFiles('tools/runtime-lock.json', 'tools/devtools-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_runtime.py', 'tools/prepare_devtools.py', 'tools/build_native.py', 'tools/native/**') }}
+          key: prepared-runtime-v1-${{ runner.os }}-ndk28.2.13676358-${{ hashFiles('tools/runtime-lock.json', 'tools/devtools-lock.json', 'tools/ssh-client-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_runtime.py', 'tools/prepare_devtools.py', 'tools/prepare_ssh_client.py', 'tools/build_native.py', 'tools/native/**') }}
       - name: Restore corresponding tool sources
         id: sources
         if: github.event_name != 'pull_request' || env.PRIVATE_TEST_PR == 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: artifacts/devtools-corresponding-source.zip
-          key: tool-sources-v1-${{ runner.os }}-${{ hashFiles('tools/devtools-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_devtools.py', 'tools/prepare_devtools_sources.py', 'tools/build_native.py', 'tools/native/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md') }}
+          key: tool-sources-v1-${{ runner.os }}-${{ hashFiles('tools/devtools-lock.json', 'tools/ssh-client-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_devtools.py', 'tools/prepare_ssh_client.py', 'tools/prepare_devtools_sources.py', 'tools/build_native.py', 'tools/native/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md') }}
       - name: Restore hash-checked download cache
         if: steps.prepared.outputs.cache-hit != 'true' || ((github.event_name != 'pull_request' || env.PRIVATE_TEST_PR == 'true') && steps.sources.outputs.cache-hit != 'true')
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .runtime-cache
-          key: runtime-inputs-${{ runner.os }}-${{ hashFiles('tools/runtime-lock.json', 'tools/devtools-lock.json', 'tools/requirements-devtools.txt') }}
+          key: runtime-inputs-${{ runner.os }}-${{ hashFiles('tools/runtime-lock.json', 'tools/devtools-lock.json', 'tools/ssh-client-lock.json', 'tools/requirements-devtools.txt') }}
           restore-keys: |
             runtime-inputs-${{ runner.os }}-
       - name: Prepare pinned Android runtimes on cache miss
@@ -152,6 +152,7 @@ jobs:
           else
             python3 tools/prepare_devtools.py
           fi
+          python3 tools/prepare_ssh_client.py
       - name: Verify prepared runtime even on cache hit
         run: |
           python3 tools/prepare_devtools.py --verify
@@ -186,7 +187,10 @@ jobs:
       - name: Collect corresponding tool sources on cache miss
         if: (github.event_name != 'pull_request' || env.PRIVATE_TEST_PR == 'true') && steps.sources.outputs.cache-hit != 'true'
         run: |
-          python3 tools/prepare_devtools_sources.py || python3 tools/restore_devtools_sources.py
+          python3 tools/prepare_devtools_sources.py || {
+            python3 tools/restore_devtools_sources.py --seed-cache
+            python3 tools/prepare_devtools_sources.py
+          }
       - name: Publish private pull request test build
         if: env.PRIVATE_TEST_PR == 'true' && !inputs.apk_only
         env:
