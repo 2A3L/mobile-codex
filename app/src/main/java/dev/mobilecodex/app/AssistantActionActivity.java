@@ -23,6 +23,8 @@ public final class AssistantActionActivity extends Activity {
     private Engine engine;
     private Engine.AssistantApproval request;
     private volatile boolean resumed, focused;
+    private boolean stopped;
+    private Runnable afterStop;
     private LinearLayout card;
 
     static void open(Context context, String approvalId) {
@@ -63,7 +65,7 @@ public final class AssistantActionActivity extends Activity {
         LinearLayout buttons = new LinearLayout(this);
         buttons.setGravity(Gravity.END);
         Button decline = new Button(this);
-        decline.setText(t("취소"));
+        decline.setText(request.approval.declineLabel == null ? t("취소") : request.approval.declineLabel);
         decline.setOnClickListener(view -> cancel());
         buttons.addView(decline);
         Button confirm = new Button(this);
@@ -92,8 +94,14 @@ public final class AssistantActionActivity extends Activity {
         if (!isFinishing()) cancel();
         super.onPause();
     }
+    @Override protected void onStop() {
+        super.onStop();
+        stopped = true;
+        notifyClosed();
+    }
     @Override protected void onDestroy() {
         if (request != null) engine.cancelAssistantApproval(request, this);
+        notifyClosed();
         super.onDestroy();
     }
 
@@ -117,6 +125,16 @@ public final class AssistantActionActivity extends Activity {
         resumed = false;
         if (card != null) card.setVisibility(View.INVISIBLE);
         finish();
+    }
+    void finishApprovalAfterStop(Runnable continuation) {
+        if (stopped || isDestroyed()) { finishApproval(); continuation.run(); return; }
+        afterStop = continuation;
+        finishApproval();
+    }
+    private void notifyClosed() {
+        Runnable continuation = afterStop;
+        afterStop = null;
+        if (continuation != null) continuation.run();
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

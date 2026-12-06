@@ -34,6 +34,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     private AssistantSpeech localSpeech;
     private JSONObject destination, outgoing;
     private String transcript = "", localReplyRequest = "", localReply = "";
+    private String localApprovalId = "";
     private int destinationLookup;
     private boolean resumed, requested, askingPermission, resultPaused;
     private boolean readReplyOnFocus;
@@ -80,6 +81,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         super.onResume();
         resumed = true;
         listenWhenFocused();
+        presentLocalApproval();
         if (readReplyOnFocus) speakLocalReply();
     }
 
@@ -91,6 +93,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             readReplyOnFocus = false;
             localReplyRequest = "";
             localReply = "";
+            localApprovalId = "";
             engine.unobserve(this);
             replay.setVisibility(View.GONE);
             loadDestination();
@@ -103,6 +106,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         super.onWindowFocusChanged(focused);
         if (focused) {
             listenWhenFocused();
+            presentLocalApproval();
             if (readReplyOnFocus) speakLocalReply();
         }
         else if (dictation != null && (dictation.busy() || !transcript.isEmpty()) && !isFinishing()) finish();
@@ -190,12 +194,24 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         if (localSpeech == null) localSpeech = new AssistantSpeech(this);
         engine.observe(this);
         engine.sendFromAssistant(args, approvalId -> {
-            if (!requestId.equals(localReplyRequest) || !resumed || !hasWindowFocus() || isFinishing() || !unlocked()) return false;
-            AssistantActionActivity.open(this, approvalId);
+            if (!requestId.equals(localReplyRequest) || isFinishing() || !unlocked()) return false;
+            localApprovalId = approvalId;
+            presentLocalApproval();
             return true;
         }, (value, error) -> {
             if (error != null) runOnUiThread(() -> showLocalReply(requestId, errorText(error)));
         });
+    }
+
+    private void presentLocalApproval() {
+        if (localApprovalId.isEmpty() || !resumed || !hasWindowFocus() || isFinishing()) return;
+        String id = localApprovalId;
+        localApprovalId = "";
+        if (!engine.isAssistantApprovalPending(id)) return;
+        try {
+            if (unlocked()) { AssistantActionActivity.open(this, id); return; }
+        } catch (RuntimeException unavailable) { /* The window may have lost foreground access. */ }
+        engine.cancelAssistantApproval(localReplyRequest);
     }
 
     @Override public void event(String name, JSONObject data) {
@@ -211,6 +227,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     private void showLocalReply(String requestId, String reply) {
         if (isFinishing() || isDestroyed() || requestId.isEmpty() || !localReplyRequest.equals(requestId)) return;
         localReplyRequest = "";
+        localApprovalId = "";
         engine.unobserve(this);
         localReply = reply.isBlank() ? getString(R.string.assistant_empty_result) : reply;
         status.setText("Codex");
@@ -259,7 +276,10 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     }
 
     @Override protected void onDestroy() {
-        if (engine != null) engine.unobserve(this);
+        if (engine != null) {
+            if (!localApprovalId.isEmpty()) engine.cancelAssistantApproval(localReplyRequest);
+            engine.unobserve(this);
+        }
         if (localSpeech != null) localSpeech.close();
         resumeResult();
         super.onDestroy();

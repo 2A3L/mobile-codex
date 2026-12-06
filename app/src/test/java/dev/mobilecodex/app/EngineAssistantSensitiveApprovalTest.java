@@ -14,6 +14,7 @@ import dev.mobilecodex.app.core.PhoneControlGate;
 import dev.mobilecodex.app.core.RpcClient;
 import dev.mobilecodex.app.core.Texts;
 import dev.mobilecodex.app.core.Utf8Files;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -248,12 +249,148 @@ public class EngineAssistantSensitiveApprovalTest {
         }
     }
 
+    @Test public void nativeCommandAndQueuedNetworkApprovalEachUseTheirOwnRequestId() throws Exception {
+        String command = "printf 'Arm test' > /tmp/mobile-codex-fixture\nprintf 'Done'";
+        request(11, AssistantServerApproval.COMMAND, obj("threadId", REMOTE, "turnId", TURN, "itemId", "shell-a",
+            "kind", "command", "cwd", "/tmp", "command", command, "availableDecisions", new JSONArray().put("accept").put("cancel")));
+        openPrompt();
+        assertNotNull(findVisibleText(command));
+        assertTrue(requests().isEmpty());
+        assertTrue(replies.isEmpty());
+
+        String host = "codex.example.test:2222";
+        request(12, AssistantServerApproval.COMMAND, obj("threadId", REMOTE, "turnId", TURN, "itemId", "shell-b",
+            "kind", "command", "networkApprovalContext", obj("host", host, "protocol", "socks5Tcp"),
+            "availableDecisions", new JSONArray().put("accept").put("decline")));
+        idleMain();
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+
+        Button confirm = (Button) findText(app.getString(R.string.assistant_approval_allow_once));
+        assertTrue(confirm.performClick());
+        assertFalse(confirm.isEnabled());
+        stopPromptBeforeReply();
+        assertEquals("accept", reply(11).getString("decision"));
+        awaitEngine();
+        openPrompt();
+        assertNotNull(findText(app.getString(R.string.assistant_approval_network)));
+        assertNotNull(findVisibleText("socks5Tcp · " + host));
+        assertTrue(replies.isEmpty());
+        assertTrue(findText(app.getString(R.string.assistant_approval_allow_once)).performClick());
+        stopPromptBeforeReply();
+        assertEquals("accept", reply(12).getString("decision"));
+        awaitEngine();
+        assertTrue(replies.isEmpty());
+    }
+
+    @Test public void nativeCommandDeclinesWhenOnlySessionApprovalIsOffered() throws Exception {
+        request(13, AssistantServerApproval.COMMAND, obj("threadId", REMOTE, "turnId", TURN, "itemId", "shell-session",
+            "kind", "command", "command", "printf 'fixture'", "availableDecisions", new JSONArray().put("acceptForSession").put("cancel")));
+        assertEquals("cancel", reply(13).getString("decision"));
+        idleMain();
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        assertTrue(requests().isEmpty());
+    }
+
+    @Test public void permissionGrantUsesThePresentedProfileForThisTurn() throws Exception {
+        String path = "/tmp/assistant-review";
+        JSONArray writes = new JSONArray().put(path);
+        JSONObject permissions = obj("fileSystem", obj("read", new JSONArray().put("/tmp/assistant-input"), "write", writes),
+            "network", obj("enabled", true));
+        String requested = permissions.toString();
+        request(14, AssistantServerApproval.PERMISSIONS, obj("threadId", REMOTE, "turnId", TURN, "itemId", "permissions-a",
+            "cwd", "/tmp", "permissions", permissions));
+        openPrompt();
+        assertEquals(requested, permissions.toString());
+        String preview = findVisibleText("\"fileSystem\"").getText().toString();
+        JSONObject shown = new JSONObject(preview.substring(preview.indexOf('{')));
+        assertEquals(path, shown.getJSONObject("fileSystem").getJSONArray("write").getString(0));
+        assertEquals("/tmp/assistant-input", shown.getJSONObject("fileSystem").getJSONArray("read").getString(0));
+
+        writes.put("/tmp/never-presented");
+        assertTrue(findText(app.getString(R.string.assistant_approval_allow_turn)).performClick());
+        stopPromptBeforeReply();
+        JSONObject result = reply(14);
+        assertEquals("turn", result.getString("scope"));
+        JSONObject granted = result.getJSONObject("permissions");
+        assertTrue(granted.getJSONObject("network").getBoolean("enabled"));
+        assertEquals(path, granted.getJSONObject("fileSystem").getJSONArray("write").getString(0));
+        assertEquals(1, granted.getJSONObject("fileSystem").getJSONArray("write").length());
+    }
+
+    @Test public void serverResolutionClosesNativePromptWithoutALateResponse() throws Exception {
+        request(15, AssistantServerApproval.COMMAND, obj("threadId", REMOTE, "turnId", TURN, "itemId", "resolved-shell",
+            "command", "printf 'resolved fixture'"));
+        openPrompt();
+        Button confirm = (Button) findText(app.getString(R.string.assistant_approval_allow_once));
+        notifyServer("serverRequest/resolved", obj("threadId", REMOTE, "requestId", "15"));
+        idleMain();
+        assertFalse(prompt.get().isFinishing());
+        notifyServer("serverRequest/resolved", obj("threadId", REMOTE, "requestId", 15));
+        awaitEngine();
+        idleMain();
+        assertTrue(prompt.get().isFinishing());
+        confirm.performClick();
+        awaitEngine();
+        assertTrue(replies.isEmpty());
+    }
+
+    @Test public void phoneLockAfterTappingStopsCommandApprovalBeforeTheRpcReply() throws Exception {
+        request(16, AssistantServerApproval.COMMAND, obj("threadId", REMOTE, "turnId", TURN, "itemId", "locked-shell",
+            "kind", "command", "command", "printf 'locked fixture'"));
+        openPrompt();
+        CountDownLatch checkAfterTap = new CountDownLatch(1);
+        Future<?> blockedCheck = engine.io.submit(() -> checkAfterTap.await(5, TimeUnit.SECONDS));
+        try {
+            assertTrue(findText(app.getString(R.string.assistant_approval_allow_once)).performClick());
+            Shadows.shadowOf(app.getSystemService(KeyguardManager.class)).setKeyguardLocked(true);
+        } finally {
+            checkAfterTap.countDown();
+        }
+        blockedCheck.get(5, TimeUnit.SECONDS);
+        stopPromptBeforeReply();
+        assertEquals("decline", reply(16).getString("decision"));
+    }
+
+    @Test public void fileChangesArePresentedOnlyForTheMatchingPendingItem() throws Exception {
+        String path = "/tmp/assistant-patch";
+        String diff = "@@ -1 +1 @@\n-before\n+after\n";
+        notifyServer("item/started", obj("threadId", REMOTE, "turnId", TURN, "item", obj("id", "edit-a", "type", "fileChange",
+            "status", "inProgress", "changes", new JSONArray().put(obj("path", path, "kind", obj("type", "update"), "diff", diff)))));
+        request(17, AssistantServerApproval.FILE_CHANGE, obj("threadId", REMOTE, "turnId", TURN, "itemId", "different-edit"));
+        assertEquals("decline", reply(17).getString("decision"));
+        request(18, AssistantServerApproval.FILE_CHANGE, obj("threadId", REMOTE, "turnId", TURN, "itemId", "edit-a"));
+        openPrompt();
+        assertNotNull(findVisibleText(path));
+        assertNotNull(findVisibleText("-before\n+after"));
+        assertTrue(findText(app.getString(R.string.assistant_approval_allow_once)).performClick());
+        stopPromptBeforeReply();
+        assertEquals("accept", reply(18).getString("decision"));
+    }
+
     private Future<?> tool(int id, String name, JSONObject arguments) {
         return engine.io.submit(() -> {
             ReflectionHelpers.callInstanceMethod(engine, "onRequest", from(Object.class, id),
                 from(String.class, "item/tool/call"), from(JSONObject.class,
                     obj("threadId", REMOTE, "turnId", TURN, "tool", name, "arguments", arguments)));
         });
+    }
+
+    private void request(int id, String method, JSONObject params) throws Exception {
+        engine.io.submit(() -> ReflectionHelpers.callInstanceMethod(engine, "onRequest", from(Object.class, id),
+            from(String.class, method), from(JSONObject.class, params))).get(5, TimeUnit.SECONDS);
+    }
+
+    private void notifyServer(String method, JSONObject params) throws Exception {
+        engine.io.submit(() -> ReflectionHelpers.callInstanceMethod(engine, "onNotification", from(String.class, method),
+            from(JSONObject.class, params))).get(5, TimeUnit.SECONDS);
+    }
+
+    private void awaitEngine() throws Exception {
+        engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+    }
+
+    private Map<String, ?> requests() {
+        return ReflectionHelpers.getField(engine, "requests");
     }
 
     private void openPrompt() {
@@ -265,11 +402,28 @@ public class EngineAssistantSensitiveApprovalTest {
         assertTrue(prompt.get().available(false));
     }
 
+    private void stopPromptBeforeReply() throws Exception {
+        awaitEngine();
+        idleMain();
+        assertTrue(prompt.get().isFinishing());
+        prompt.pause();
+        assertTrue(replies.isEmpty());
+        prompt.stop().destroy();
+        prompt = null;
+    }
+
     private TextView findText(String label) {
         ArrayList<View> matching = new ArrayList<>();
         prompt.get().getWindow().getDecorView().findViewsWithText(matching, label, View.FIND_VIEWS_WITH_TEXT);
         return matching.stream().filter(TextView.class::isInstance).map(TextView.class::cast)
             .filter(view -> label.contentEquals(view.getText())).findFirst().orElseThrow();
+    }
+
+    private TextView findVisibleText(String text) {
+        ArrayList<View> matching = new ArrayList<>();
+        prompt.get().getWindow().getDecorView().findViewsWithText(matching, text, View.FIND_VIEWS_WITH_TEXT);
+        return matching.stream().filter(TextView.class::isInstance).map(TextView.class::cast)
+            .filter(view -> view.getText().toString().contains(text)).findFirst().orElseThrow();
     }
 
     private JSONObject reply(int id) throws Exception {

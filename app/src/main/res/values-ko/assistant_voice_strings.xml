@@ -1,4 +1,14 @@
 <resources>
+    <string name="assistant_approval_command">터미널 명령 실행</string>
+    <string name="assistant_approval_network">네트워크 대상에 연결</string>
+    <string name="assistant_approval_files">파일 변경 적용</string>
+    <string name="assistant_approval_permissions">추가 권한</string>
+    <string name="assistant_approval_allow_once">한 번 허용</string>
+    <string name="assistant_approval_allow_turn">이번 작업에서 허용</string>
+    <string name="assistant_approval_decline">거절</string>
+    <string name="assistant_approval_directory">폴더: %1$s</string>
+    <string name="assistant_approval_environment">실행 환경: %1$s</string>
+    <string name="assistant_approval_reason">Codex에서 표시한 이유: %1$s</string>
     <string name="assistant_starting">마이크를 켜는 중…</string>
     <string name="assistant_listening">듣고 있어요…</string>
     <string name="assistant_processing">처리 중…</string>

@@ -157,7 +157,7 @@ public final class PhoneUseService extends AccessibilityService {
         synchronized (service) {
             if (engine != null) {
                 engine.cancelAssistantControl();
-                engine.cancelAssistantApproval();
+                engine.revokeAssistantApprovals();
             }
             service.gate.stop();
         }

@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import android.Manifest;
 import android.app.Application;
+import android.os.PowerManager;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -27,16 +28,21 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowSpeechRecognizer;
 import org.robolectric.util.ReflectionHelpers;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import dev.mobilecodex.app.core.RpcClient;
 import dev.mobilecodex.app.core.Texts;
 
 import static dev.mobilecodex.app.core.Json.obj;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
@@ -138,6 +144,65 @@ public class AssistantEntryActivityTest {
             activity.pause().stop().destroy();
             engine.io.shutdownNow();
         }
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void localApprovalWaitsForFocusAndDropsAnApprovalTheServerResolved() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        configureVoiceFixture(app, new ArrayList<>());
+        Shadows.shadowOf(app.getSystemService(PowerManager.class)).setIsInteractive(true);
+        assertFalse(PhoneUseService.status(app).optBoolean("connected"));
+        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
+        var shadow = Shadows.shadowOf(activity.get());
+        try (RpcClient rpc = new RpcClient(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream(), null)) {
+            ReflectionHelpers.setField(engine, "rpc", rpc);
+            beginListening(activity, engine).triggerOnResults(recognized("Review a fixture command"));
+            drain(engine);
+
+            activity.windowFocusChanged(false);
+            requestLocalApproval(engine, 1);
+            String deferred = ReflectionHelpers.getField(activity.get(), "localApprovalId");
+            assertFalse(deferred.isBlank());
+            assertNull(shadow.getNextStartedActivity());
+
+            activity.windowFocusChanged(true);
+            Intent approval = shadow.getNextStartedActivity();
+            assertNotNull(approval);
+            assertEquals(AssistantActionActivity.class.getName(), approval.getComponent().getClassName());
+            assertEquals(deferred, approval.getStringExtra("approvalId"));
+            activity.windowFocusChanged(true);
+            assertNull(shadow.getNextStartedActivity());
+
+            resolveLocalApproval(engine, 1);
+            activity.windowFocusChanged(false);
+            requestLocalApproval(engine, 2);
+            assertFalse(ReflectionHelpers.<String>getField(activity.get(), "localApprovalId").isBlank());
+            assertNull(shadow.getNextStartedActivity());
+            resolveLocalApproval(engine, 2);
+
+            activity.windowFocusChanged(true);
+            assertEquals("", ReflectionHelpers.<String>getField(activity.get(), "localApprovalId"));
+            assertNull(shadow.getNextStartedActivity());
+        } finally {
+            activity.pause().stop().destroy();
+            ReflectionHelpers.<ScheduledExecutorService>getField(engine, "approvalTimer").shutdownNow();
+            engine.io.shutdownNow();
+        }
+    }
+
+    private static void requestLocalApproval(Engine engine, int id) throws Exception {
+        engine.io.submit(() -> ReflectionHelpers.callInstanceMethod(engine, "onRequest", from(Object.class, id),
+            from(String.class, AssistantServerApproval.COMMAND), from(JSONObject.class, obj("threadId", "assistant-thread",
+                "turnId", "assistant-turn", "itemId", "fixture-" + id, "command", "printf 'review fixture'")))).get(5, TimeUnit.SECONDS);
+        drain(engine);
+    }
+
+    private static void resolveLocalApproval(Engine engine, int id) throws Exception {
+        engine.io.submit(() -> ReflectionHelpers.callInstanceMethod(engine, "onNotification", from(String.class, "serverRequest/resolved"),
+            from(JSONObject.class, obj("threadId", "assistant-thread", "requestId", id)))).get(5, TimeUnit.SECONDS);
+        drain(engine);
+        drain(engine);
     }
 
     private static void configureVoiceFixture(MobileCodexApp app, List<String> turns) {

@@ -1,4 +1,14 @@
 <resources>
+    <string name="assistant_approval_command">Ejecutar un comando de terminal</string>
+    <string name="assistant_approval_network">Conectarse a un destino de red</string>
+    <string name="assistant_approval_files">Aplicar cambios a archivos</string>
+    <string name="assistant_approval_permissions">Permisos adicionales</string>
+    <string name="assistant_approval_allow_once">Permitir una vez</string>
+    <string name="assistant_approval_allow_turn">Permitir para este turno</string>
+    <string name="assistant_approval_decline">Rechazar</string>
+    <string name="assistant_approval_directory">Carpeta: %1$s</string>
+    <string name="assistant_approval_environment">Entorno: %1$s</string>
+    <string name="assistant_approval_reason">Motivo indicado por Codex: %1$s</string>
     <string name="assistant_starting">Abriendo el micrófono…</string>
     <string name="assistant_listening">Escuchando…</string>
     <string name="assistant_processing">Procesando…</string>

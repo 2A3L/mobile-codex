@@ -1,4 +1,14 @@
 <resources>
+    <string name="assistant_approval_command">Run a terminal command</string>
+    <string name="assistant_approval_network">Connect to a network destination</string>
+    <string name="assistant_approval_files">Apply file changes</string>
+    <string name="assistant_approval_permissions">Additional permissions</string>
+    <string name="assistant_approval_allow_once">Allow once</string>
+    <string name="assistant_approval_allow_turn">Allow for this turn</string>
+    <string name="assistant_approval_decline">Decline</string>
+    <string name="assistant_approval_directory">Directory: %1$s</string>
+    <string name="assistant_approval_environment">Environment: %1$s</string>
+    <string name="assistant_approval_reason">Reason from Codex: %1$s</string>
     <string name="assistant_starting">Starting microphone…</string>
     <string name="assistant_listening">Listening…</string>
     <string name="assistant_processing">Processing…</string>
