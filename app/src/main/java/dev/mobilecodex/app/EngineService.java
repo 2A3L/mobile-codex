@@ -4,9 +4,18 @@ import static dev.mobilecodex.app.core.Texts.t;
 import android.app.*;
 import android.content.Intent;
 import android.os.IBinder;
+import java.util.function.BooleanSupplier;
 
 public final class EngineService extends Service {
     private static final String CHANNEL = "codex_runtime";
+    private record Start(EngineService service, int id) {}
+    private static volatile Start started;
+
+    static void stopWhenIdle(BooleanSupplier hasWork) {
+        Start current = started;
+        if (current != null && !hasWork.getAsBoolean()) current.service().stopSelfResult(current.id());
+    }
+
     @Override public void onCreate() {
         super.onCreate();
         NotificationManager manager = getSystemService(NotificationManager.class);
@@ -20,6 +29,8 @@ public final class EngineService extends Service {
         startForeground(21, notification);
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        // A failed engine launch may go idle before Android delivers this start.
+        started = new Start(this, startId);
         if (intent != null && "stop".equals(intent.getAction())) {
             ((MobileCodexApp) getApplication()).engine().stop();
         }
@@ -27,6 +38,8 @@ public final class EngineService extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy() {
+        Start current = started;
+        if (current != null && current.service() == this) started = null;
         // Explicit stop requests own process shutdown. A stale service callback must
         // not stop a newly restarted engine.
         super.onDestroy();

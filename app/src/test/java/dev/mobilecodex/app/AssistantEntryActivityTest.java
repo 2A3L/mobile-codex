@@ -32,11 +32,13 @@ import org.robolectric.util.ReflectionHelpers;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
@@ -44,6 +46,7 @@ import java.util.concurrent.TimeUnit;
 
 import dev.mobilecodex.app.core.RpcClient;
 import dev.mobilecodex.app.core.Texts;
+import dev.mobilecodex.app.core.Utf8Files;
 
 import static dev.mobilecodex.app.core.Json.obj;
 import static org.junit.Assert.assertEquals;
@@ -107,6 +110,56 @@ public class AssistantEntryActivityTest {
             PhoneUseService.closeFloatingForUpdate();
             activity.destroy();
             service.destroy();
+            engine.io.shutdownNow();
+        }
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void coldAccountRestoreBindsAnEarlyVoiceResultToTheRestoredProfile() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        configureRecognizer(app);
+        Utf8Files.write(new File(engine.processHomeForTest(), "auth.json").toPath(),
+            obj("tokens", obj("access_token", "assistant-fixture-token")).toString());
+        AccountProfiles accounts = ReflectionHelpers.getField(engine, "accountProfiles");
+        assertEquals("", accounts.activeKey());
+        CountDownLatch readingAccount = new CountDownLatch(1);
+        CountDownLatch releaseAccount = new CountDownLatch(1);
+        List<String> turns = new ArrayList<>();
+        engine.setTestAccountValidation(true);
+        engine.setTestTransport((method, params) -> switch (method) {
+            case "account/read" -> {
+                readingAccount.countDown();
+                assertTrue(releaseAccount.await(5, TimeUnit.SECONDS));
+                yield obj("account", obj("type", "chatgpt", "email", "fixture@example.test"));
+            }
+            case "account/rateLimits/read" -> obj("rateLimits", obj());
+            case "thread/start" -> obj("thread", obj("id", "assistant-thread"));
+            case "turn/start" -> recordAssistantTurn(params, turns);
+            default -> throw new AssertionError(method);
+        });
+
+        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
+        try {
+            activity.windowFocusChanged(true);
+            assertTrue(readingAccount.await(5, TimeUnit.SECONDS));
+            var speech = Shadows.shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+            speech.triggerOnReadyForSpeech(new Bundle());
+            speech.triggerOnResults(recognized("Escribe el texto de prueba"));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(turns.isEmpty());
+
+            releaseAccount.countDown();
+            drain(engine);
+            drain(engine);
+            String restored = accounts.activeKey();
+            assertFalse(restored.isBlank());
+            JSONObject destination = ReflectionHelpers.getField(activity.get(), "destination");
+            assertEquals(restored, destination.getString("assistantAccountKey"));
+            assertEquals(List.of("Escribe el texto de prueba"), turns);
+        } finally {
+            releaseAccount.countDown();
+            activity.pause().stop().destroy();
             engine.io.shutdownNow();
         }
     }
@@ -285,13 +338,19 @@ public class AssistantEntryActivityTest {
         ReflectionHelpers.setField(engine, "autoRestorePaused", true);
         engine.setTestTransport((method, params) -> switch (method) {
             case "thread/start" -> obj("thread", obj("id", "assistant-thread"));
-            case "turn/start" -> {
-                var input = params.getJSONArray("input");
-                turns.add(input.getJSONObject(input.length() - 1).getString("text"));
-                yield obj("turn", obj("id", "assistant-turn"));
-            }
+            case "turn/start" -> recordAssistantTurn(params, turns);
             default -> throw new AssertionError(method);
         });
+        configureRecognizer(app);
+    }
+
+    private static JSONObject recordAssistantTurn(JSONObject params, List<String> turns) throws org.json.JSONException {
+        var input = params.getJSONArray("input");
+        turns.add(input.getJSONObject(input.length() - 1).getString("text"));
+        return obj("turn", obj("id", "assistant-turn"));
+    }
+
+    private static void configureRecognizer(MobileCodexApp app) {
         ResolveInfo speechService = new ResolveInfo();
         speechService.serviceInfo = new ServiceInfo();
         speechService.serviceInfo.packageName = "test.speech";

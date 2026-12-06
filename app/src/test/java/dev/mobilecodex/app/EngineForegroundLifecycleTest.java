@@ -1,14 +1,19 @@
 package dev.mobilecodex.app;
 
 import android.app.Application;
+import android.content.Intent;
+import android.os.Looper;
+import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import dev.mobilecodex.app.core.*;
 import org.json.JSONObject;
 import java.io.*;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.*;
 import static dev.mobilecodex.app.core.Json.*;
@@ -18,6 +23,8 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 29, application = Application.class)
 public class EngineForegroundLifecycleTest {
+    @After public void resetTranslations() { Texts.configure(true, Map.of()); }
+
     private Object field(Object object, String name) throws Exception { var f = object.getClass().getDeclaredField(name); f.setAccessible(true); return f.get(object); }
     private void field(Object object, String name, Object value) throws Exception { var f = object.getClass().getDeclaredField(name); f.setAccessible(true); f.set(object, value); }
     private static class Child extends Process {
@@ -35,16 +42,67 @@ public class EngineForegroundLifecycleTest {
         field(engine, "process", child); field(engine, "ready", true);
         engine.io.submit(() -> engine.codexDisconnected(child, null, null, new RuntimeFailure.Tail())).get(5, TimeUnit.SECONDS);
     }
-    @Test public void eofRetainsLinuxInstallThenStopsServiceWhenLastWorkFinishes() throws Exception {
-        Engine engine = engine(); Object linux = field(engine, "linux");
+    @Test @Config(application = MobileCodexApp.class)
+    public void eofRetainsLinuxInstallThenStopsServiceWhenLastWorkFinishes() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        Object linux = field(engine, "linux");
+        Intent intent = new Intent(app, EngineService.class);
+        var controller = Robolectric.buildService(EngineService.class, intent).create();
+        var service = controller.get();
         try {
-            field(linux, "busy", true); eof(engine, new Child());
+            field(linux, "busy", true);
+            service.onStartCommand(intent, 0, 21);
+            eof(engine, new Child());
+            drainServiceLifecycle(engine);
             assertTrue(engine.hasForegroundWork());
-            assertNull(shadowOf(RuntimeEnvironment.getApplication()).getNextStoppedService());
-            field(linux, "busy", false); engine.reconcileService(); engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            assertFalse(shadowOf(service).isStoppedBySelf());
+            field(linux, "busy", false);
+            engine.reconcileService();
+            drainServiceLifecycle(engine);
             assertFalse(engine.hasForegroundWork());
-            assertEquals(EngineService.class.getName(), shadowOf(RuntimeEnvironment.getApplication()).getNextStoppedService().getComponent().getClassName());
-        } finally { field(linux, "busy", false); engine.io.shutdownNow(); }
+            assertTrue(shadowOf(service).isStoppedBySelf());
+            assertEquals(21, shadowOf(service).getStopSelfResultId());
+            assertNull(shadowOf(app).getNextStoppedService());
+        } finally {
+            field(linux, "busy", false);
+            controller.destroy();
+            engine.io.shutdownNow();
+        }
+    }
+    @Test @Config(application = MobileCodexApp.class)
+    public void immediateChildExitLeavesPendingForegroundStartUntilItIsAcknowledged() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        Intent intent = new Intent(app, EngineService.class);
+        var controller = Robolectric.buildService(EngineService.class, intent);
+        try {
+            app.startForegroundService(intent);
+            assertEquals(intent.getComponent(), shadowOf(app).getNextStartedService().getComponent());
+            eof(engine, new Child());
+            drainServiceLifecycle(engine);
+            assertFalse(engine.hasForegroundWork());
+            assertNull(shadowOf(app).getNextStoppedService());
+
+            var service = controller.create().get();
+            assertNotNull(shadowOf(service).getLastForegroundNotification());
+            engine.reconcileService();
+            drainServiceLifecycle(engine);
+            assertFalse(shadowOf(service).isStoppedBySelf());
+
+            service.onStartCommand(intent, 0, 37);
+            drainServiceLifecycle(engine);
+            assertTrue(shadowOf(service).isStoppedBySelf());
+            assertEquals(37, shadowOf(service).getStopSelfResultId());
+            assertNull(shadowOf(app).getNextStoppedService());
+        } finally {
+            controller.destroy();
+            engine.io.shutdownNow();
+        }
+    }
+    private void drainServiceLifecycle(Engine engine) throws Exception {
+        engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        shadowOf(Looper.getMainLooper()).idle();
     }
     @Test public void agentSetupSurvivesEofAndIdleRunnerDoesNotRetainNotification() throws Exception {
         Engine engine = engine();

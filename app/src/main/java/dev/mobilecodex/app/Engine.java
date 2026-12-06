@@ -1285,7 +1285,7 @@ public final class Engine {
         io.execute(() -> { event("linux.changed", linux.status()); stopServiceIfIdle(); });
     }
     private void stopServiceIfIdle() {
-        if (!hasForegroundWork()) context.stopService(new Intent(context, EngineService.class));
+        EngineService.stopWhenIdle(this::hasForegroundWork);
     }
     boolean hasForegroundWork() {
         return ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")

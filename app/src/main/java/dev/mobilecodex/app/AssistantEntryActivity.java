@@ -53,7 +53,6 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         PhoneUseService.collapseFloatingForAssistant();
         pauseResult();
         dictation = new InlineDictation(this, this::showRecognition, this::voiceEnded);
-        loadDestination();
     }
 
     private void loadDestination() {
@@ -98,7 +97,8 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             localApprovalId = "";
             engine.unobserve(this);
             replay.setVisibility(View.GONE);
-            loadDestination();
+            destination = null;
+            destinationLookup++;
             requested = false;
             listenWhenFocused();
         }
@@ -128,6 +128,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             pauseResult();
             dictation.prepare(obj("scope", "assistant"));
             engine.restoreAccount();
+            loadDestination();
             dictation.start();
         } catch (Exception error) { showError(error.getMessage()); }
     }
