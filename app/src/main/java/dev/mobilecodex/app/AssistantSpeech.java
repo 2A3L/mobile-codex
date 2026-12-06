@@ -7,19 +7,22 @@ import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 
 import androidx.annotation.MainThread;
+import java.util.function.BooleanSupplier;
 
 /** Reads assistant replies with the system speech engine. Owned by the assistant panel. */
 @MainThread
 final class AssistantSpeech implements AutoCloseable {
     private final Context context;
+    private final BooleanSupplier canSpeak;
     private final Handler main = new Handler(Looper.getMainLooper());
     private TextToSpeech engine;
     private String pending = "";
     private boolean ready;
     private boolean closed;
 
-    AssistantSpeech(Context context) {
+    AssistantSpeech(Context context, BooleanSupplier canSpeak) {
         this.context = context.getApplicationContext();
+        this.canSpeak = canSpeak;
     }
 
     void speak(String reply) {
@@ -64,6 +67,7 @@ final class AssistantSpeech implements AutoCloseable {
         if (pending.isEmpty()) return;
         String spoken = pending;
         pending = "";
+        if (!canSpeak.getAsBoolean()) return;
         engine.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "assistant-reply");
     }
 

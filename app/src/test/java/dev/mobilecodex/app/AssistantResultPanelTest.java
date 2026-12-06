@@ -2,9 +2,13 @@ package dev.mobilecodex.app;
 
 import android.app.Application;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import android.widget.TextView;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -15,6 +19,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowTextToSpeech;
 import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,7 +30,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 29, application = Application.class)
@@ -35,14 +42,19 @@ public class AssistantResultPanelTest {
     private PhoneUseService service;
 
     @Before public void setup() {
+        Application app = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(app).grantPermissions(app.getPackageName() + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION");
         service = Robolectric.buildService(PhoneUseService.class).create().get();
-        engine = new Engine(RuntimeEnvironment.getApplication());
-        panel = new AssistantResultPanel(service, engine);
+        engine = new Engine(app);
+        panel = new AssistantResultPanel(app, engine);
+        panel.attachOverlay(service);
     }
 
     @After public void cleanup() {
         panel.close();
+        PhoneUseService.closeFloatingForUpdate();
         service.onDestroy();
+        if (RuntimeEnvironment.getApplication() instanceof MobileCodexApp app) app.engine().io.shutdownNow();
         engine.io.shutdownNow();
     }
 
@@ -102,6 +114,90 @@ public class AssistantResultPanelTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals(List.of(false), results);
         assertFalse(PhoneUseService.status(service).getBoolean("enabled"));
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void disconnectedServiceSpeaksOnlyTheMatchingReplyOnce() throws Exception {
+        MobileCodexApp app = beginAndDisconnect();
+        emitReply(app, "other-request", "Should stay quiet");
+        assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+
+        emitReply(app, "active-request", "Abrí Ajustes.");
+        TextToSpeech instance = ShadowTextToSpeech.getLastTextToSpeechInstance();
+        assertNotNull(instance);
+        ShadowTextToSpeech speech = initializeSpeech(instance);
+        assertEquals(List.of("Abrí Ajustes."), speech.getSpokenTextList());
+
+        var reconnect = Robolectric.buildService(PhoneUseService.class).create();
+        try {
+            reconnect.get().onServiceConnected();
+            assertTrue(PhoneUseService.status(app).getBoolean("connected"));
+            emitReply(app, "active-request", "Duplicate must stay quiet");
+            assertSame(instance, ShadowTextToSpeech.getLastTextToSpeechInstance());
+            assertEquals(List.of("Abrí Ajustes."), speech.getSpokenTextList());
+        } finally {
+            reconnect.destroy();
+        }
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void lockingAfterDisconnectCancelsReplyEvenAfterUnlock() throws Exception {
+        MobileCodexApp app = beginAndDisconnect();
+        lockAndUnlock(app);
+        emitReply(app, "active-request", "Should stay quiet after unlocking");
+        assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void lockingAbortsDetachedReplyWhileSpeechInitializes() throws Exception {
+        MobileCodexApp app = beginAndDisconnect();
+        emitReply(app, "active-request", "Should stay quiet when speech initializes later");
+        TextToSpeech instance = ShadowTextToSpeech.getLastTextToSpeechInstance();
+        assertNotNull(instance);
+        lockAndUnlock(app);
+        assertTrue(initializeSpeech(instance).getSpokenTextList().isEmpty());
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void aNewRequestSupersedesTheDetachedReplyWithoutAnOverlay() throws Exception {
+        MobileCodexApp app = beginAndDisconnect();
+        PhoneUseService.assistantListening(true);
+        assertFalse(PhoneUseService.beginAssistantResult("new-request"));
+        PhoneUseService.assistantListening(false);
+        emitReply(app, "active-request", "Old request must stay quiet");
+        assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+    }
+
+    private MobileCodexApp beginAndDisconnect() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(app.getSystemService(PowerManager.class)).setIsInteractive(true);
+        service.onServiceConnected();
+        assertTrue(PhoneUseService.beginAssistantResult("active-request"));
+        service.onUnbind(new Intent());
+        assertFalse(PhoneUseService.status(app).getBoolean("connected"));
+        return app;
+    }
+
+    private static void lockAndUnlock(Application app) {
+        var power = Shadows.shadowOf(app.getSystemService(PowerManager.class));
+        power.setIsInteractive(false);
+        app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        power.setIsInteractive(true);
+    }
+
+    private static void emitReply(MobileCodexApp app, String id, String text) throws Exception {
+        app.engine().io.submit(() -> ReflectionHelpers.callInstanceMethod(app.engine(), "event",
+            from(String.class, "assistant.reply"), from(JSONObject.class, obj("requestId", id, "text", text))))
+            .get(5, TimeUnit.SECONDS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static ShadowTextToSpeech initializeSpeech(TextToSpeech instance) {
+        ShadowTextToSpeech speech = Shadows.shadowOf(instance);
+        speech.getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        return speech;
     }
 
     private void reply(String requestId, String text) {

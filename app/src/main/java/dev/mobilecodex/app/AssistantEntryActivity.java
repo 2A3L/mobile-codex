@@ -193,7 +193,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         status.setText(R.string.assistant_processing);
         words.setVisibility(View.GONE);
         control.setVisibility(View.VISIBLE);
-        if (localSpeech == null) localSpeech = new AssistantSpeech(this);
+        if (localSpeech == null) localSpeech = new AssistantSpeech(this, this::canSpeakLocalReply);
         engine.observe(this);
         engine.sendFromAssistant(args, approvalId -> {
             if (!requestId.equals(localReplyRequest) || isFinishing() || !unlocked()) return false;
@@ -242,11 +242,13 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     }
 
     private void speakLocalReply() {
-        if (localSpeech != null && resumed && hasWindowFocus() && unlocked() && !VoiceInput.active()) {
+        if (localSpeech != null && canSpeakLocalReply()) {
             readReplyOnFocus = false;
             localSpeech.speak(localReply);
         }
     }
+
+    private boolean canSpeakLocalReply() { return resumed && hasWindowFocus() && unlocked() && !VoiceInput.active(); }
 
     private String errorText(Throwable error) {
         String message = error.getMessage();

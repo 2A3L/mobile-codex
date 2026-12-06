@@ -19,7 +19,7 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 29, application = Application.class)
 public class AssistantSpeechTest {
     @Test public void speaksOnlyTheLatestReplyAfterTheEngineInitializes() {
-        try (AssistantSpeech speech = new AssistantSpeech(RuntimeEnvironment.getApplication())) {
+        try (AssistantSpeech speech = new AssistantSpeech(RuntimeEnvironment.getApplication(), () -> true)) {
             speech.speak("Respuesta antigua.");
             speech.speak("## **Listo**\n- Abrí [Ajustes](https://example.test) y escribí `hola`.");
             ShadowTextToSpeech engine = initializeEngine();
@@ -32,7 +32,7 @@ public class AssistantSpeechTest {
     }
 
     @Test public void newListeningCancelsAReplyThatIsStillInitializing() {
-        try (AssistantSpeech speech = new AssistantSpeech(RuntimeEnvironment.getApplication())) {
+        try (AssistantSpeech speech = new AssistantSpeech(RuntimeEnvironment.getApplication(), () -> true)) {
             speech.speak("No debe entrar al micrófono.");
             speech.stop();
             ShadowTextToSpeech engine = initializeEngine();
@@ -41,7 +41,7 @@ public class AssistantSpeechTest {
     }
 
     @Test public void boundsSpeechWithoutSplittingASupplementaryCharacter() {
-        try (AssistantSpeech speech = new AssistantSpeech(RuntimeEnvironment.getApplication())) {
+        try (AssistantSpeech speech = new AssistantSpeech(RuntimeEnvironment.getApplication(), () -> true)) {
             String prefix = "a".repeat(TextToSpeech.getMaxSpeechInputLength() - 1);
             speech.speak(prefix + "😀");
             ShadowTextToSpeech engine = initializeEngine();

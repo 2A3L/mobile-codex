@@ -2,6 +2,10 @@ package dev.mobilecodex.app;
 
 import android.app.AlertDialog;
 import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -14,6 +18,9 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import androidx.core.content.ContextCompat;
+
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -23,24 +30,41 @@ import java.util.function.Consumer;
 /** Displays a single voice turn over the previous app without taking focus. */
 final class AssistantResultPanel implements Engine.Ui {
     private static final long CONTROL_PROMPT_TIMEOUT_MS = 25000;
-    private final PhoneUseService service;
+    private final Context context;
     private final Engine engine;
-    private final WindowManager windows;
     private final AssistantSpeech speech;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) { lock(); }
+    };
+    private PhoneUseService overlay;
     private String requestId = "", text = "";
-    private boolean waiting, listening, dismissed, hiddenForControl;
+    private boolean waiting, listening, hiddenForControl, watchingScreen;
     private LinearLayout card;
     private TextView title, body, read;
     private ScrollView scroll;
     private AlertDialog controlDialog;
     private BooleanSupplier controlClaim;
 
-    AssistantResultPanel(PhoneUseService service, Engine engine) {
-        this.service = service;
+    AssistantResultPanel(Context context, Engine engine) {
+        this.context = context.getApplicationContext();
         this.engine = engine;
-        windows = service.getSystemService(WindowManager.class);
-        speech = new AssistantSpeech(service);
+        speech = new AssistantSpeech(this.context, this::canPresent);
+    }
+
+    void attachOverlay(PhoneUseService service) {
+        if (overlay == service) return;
+        if (overlay != null) detachOverlay(overlay);
+        overlay = service;
+        render();
+    }
+
+    void detachOverlay(PhoneUseService service) {
+        if (overlay != service) return;
+        engine.cancelAssistantApproval(requestId);
+        cancelControl();
+        remove();
+        overlay = null;
     }
 
     boolean begin(String id) {
@@ -50,10 +74,13 @@ final class AssistantResultPanel implements Engine.Ui {
         text = "";
         waiting = true;
         listening = false;
-        dismissed = false;
         hiddenForControl = false;
         render();
         if (card == null) return false;
+        if (!watchingScreen) {
+            ContextCompat.registerReceiver(context, screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED);
+            watchingScreen = true;
+        }
         engine.observe(this);
         return true;
     }
@@ -82,25 +109,30 @@ final class AssistantResultPanel implements Engine.Ui {
     }
 
     void lock() {
-        dismissed = true;
         engine.cancelAssistantApproval(requestId);
         cancelControl();
+        engine.unobserve(this);
+        waiting = false;
+        requestId = "";
+        text = "";
         speech.stop();
         remove();
+        if (watchingScreen) {
+            context.unregisterReceiver(screenOff);
+            watchingScreen = false;
+        }
     }
 
     boolean launchApproval(String id, String approvalId) {
-        if (!waiting || !requestId.equals(id) || !canPresent()) return false;
+        if (overlay == null || !waiting || !requestId.equals(id) || !canPresent()) return false;
         hideWhileActing();
-        AssistantActionActivity.open(service, approvalId);
+        AssistantActionActivity.open(overlay, approvalId);
         return true;
     }
 
     void close() {
         lock();
-        engine.unobserve(this);
-        waiting = false;
-        requestId = "";
+        overlay = null;
         speech.close();
     }
 
@@ -121,19 +153,20 @@ final class AssistantResultPanel implements Engine.Ui {
         hiddenForControl = false;
         engine.unobserve(this);
         text = error.isBlank() ? reply : error;
-        if (text.isBlank()) text = service.getString(R.string.assistant_empty_result);
+        if (text.isBlank()) text = context.getString(R.string.assistant_empty_result);
         render();
         if (canPresent()) speech.speak(text);
     }
 
     void requestControl(String id, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
-        if (!waiting || !requestId.equals(id) || !canPresent() || controlDialog != null) {
+        PhoneUseService service = overlay;
+        if (service == null || !waiting || !requestId.equals(id) || !canPresent() || controlDialog != null) {
             finished.accept(false);
             return;
         }
         boolean[] granted = {false};
         AlertDialog dialog = PhoneUseService.controlConsent(service, () -> {
-            if (controlClaim != claimApproval || !waiting || !requestId.equals(id) || !canPresent()) return;
+            if (overlay != service || controlClaim != claimApproval || !waiting || !requestId.equals(id) || !canPresent()) return;
             try {
                 granted[0] = service.enableFromUi(claimApproval);
             } catch (Exception failure) {
@@ -185,15 +218,15 @@ final class AssistantResultPanel implements Engine.Ui {
     @Override public void approval(Engine.Approval approval) { }
 
     private boolean canPresent() {
-        if (listening || VoiceInput.active() || dismissed) return false;
-        try { PhoneUseService.requireUnlocked(service); }
+        if (requestId.isEmpty() || listening || VoiceInput.active()) return false;
+        try { PhoneUseService.requireUnlocked(context); }
         catch (IOException locked) { return false; }
-        KeyguardManager lock = service.getSystemService(KeyguardManager.class);
+        KeyguardManager lock = context.getSystemService(KeyguardManager.class);
         return lock == null || !lock.isKeyguardLocked();
     }
 
     private void render() {
-        if (!canPresent() || hiddenForControl || requestId.isEmpty()) {
+        if (overlay == null || hiddenForControl || !canPresent()) {
             remove();
             return;
         }
@@ -210,14 +243,20 @@ final class AssistantResultPanel implements Engine.Ui {
 
     private void remove() {
         if (card == null) return;
-        if (card.getParent() != null) windows.removeView(card);
-        card = null;
+        try {
+            if (card.getParent() != null) overlay.getSystemService(WindowManager.class).removeView(card);
+        } catch (IllegalArgumentException detached) { /* Android may remove the overlay when revoking its token. */ }
+        finally {
+            card = null;
+            title = body = read = null;
+            scroll = null;
+        }
     }
 
-    private int dp(int value) { return Math.round(value * service.getResources().getDisplayMetrics().density); }
+    private int dp(int value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
 
     private TextView button(int label, Runnable action) {
-        TextView button = new TextView(service);
+        TextView button = new TextView(overlay);
         button.setText(label);
         button.setGravity(Gravity.CENTER);
         button.setTextColor(0xff93ebd4);
@@ -231,6 +270,7 @@ final class AssistantResultPanel implements Engine.Ui {
     }
 
     private void attach() {
+        PhoneUseService service = overlay;
         card = new LinearLayout(service);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(4), dp(8), dp(8));
@@ -278,6 +318,6 @@ final class AssistantResultPanel implements Engine.Ui {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
         layout.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         layout.y = dp(12);
-        windows.addView(card, layout);
+        service.getSystemService(WindowManager.class).addView(card, layout);
     }
 }

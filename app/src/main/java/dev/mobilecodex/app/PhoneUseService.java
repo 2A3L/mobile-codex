@@ -37,12 +37,8 @@ public final class PhoneUseService extends AccessibilityService {
     private PhoneScreen screen;
     private Button stopButton;
     private FloatingChat floatingChat;
-    private AssistantResultPanel assistantResult;
-    private final BroadcastReceiver assistantScreenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) {
-            if (assistantResult != null) assistantResult.lock();
-        }
-    };
+    // The main-thread voice result belongs to the request, even if Android unbinds its overlay.
+    private static AssistantResultPanel assistantResult;
 
     static JSONObject status(Context context) {
         PhoneUseService service = instance;
@@ -52,65 +48,62 @@ public final class PhoneUseService extends AccessibilityService {
     }
     static void closeFloatingForUpdate() {
         PhoneUseService service = instance;
-        if (service == null) return;
-        if (service.floatingChat != null) service.floatingChat.close();
-        service.closeAssistantResult();
+        if (service != null && service.floatingChat != null) service.floatingChat.close();
+        closeAssistantResult();
     }
     static void collapseFloatingForAssistant() {
         PhoneUseService service = instance;
         if (service != null && service.floatingChat != null) service.floatingChat.collapseForAction();
     }
     static void assistantListening(boolean active) {
-        PhoneUseService service = instance;
-        if (service != null && service.assistantResult != null) service.assistantResult.listening(active);
+        if (assistantResult != null) assistantResult.listening(active);
     }
     static boolean beginAssistantResult(String requestId) {
         PhoneUseService service = instance;
-        if (service == null) return false;
-        if (service.assistantResult == null) {
-            Engine engine = ((MobileCodexApp) service.getApplication()).engine();
-            androidx.core.content.ContextCompat.registerReceiver(service, service.assistantScreenOff,
-                new IntentFilter(Intent.ACTION_SCREEN_OFF), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
-            service.assistantResult = new AssistantResultPanel(service, engine);
+        if (service == null) {
+            closeAssistantResult();
+            return false;
         }
-        if (service.assistantResult.begin(requestId)) return true;
-        service.closeAssistantResult();
+        if (assistantResult == null) {
+            Engine engine = ((MobileCodexApp) service.getApplication()).engine();
+            assistantResult = new AssistantResultPanel(service, engine);
+        }
+        assistantResult.attachOverlay(service);
+        if (assistantResult.begin(requestId)) return true;
+        closeAssistantResult();
         return false;
     }
     static void failAssistantResult(String requestId, String error) {
-        PhoneUseService service = instance;
-        if (service != null && service.assistantResult != null) service.assistantResult.finish(requestId, "", error);
+        if (assistantResult != null) assistantResult.finish(requestId, "", error);
     }
     static boolean launchAssistantApproval(String requestId, String approvalId) {
-        PhoneUseService service = instance;
-        return service != null && service.assistantResult != null && service.assistantResult.launchApproval(requestId, approvalId);
+        return assistantResult != null && assistantResult.launchApproval(requestId, approvalId);
     }
     static void requestAssistantControl(String requestId, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
         PhoneUseService service = instance;
         if (service == null) { finished.accept(false); return; }
         service.main.post(() -> {
-            if (service != instance || service.assistantResult == null) finished.accept(false);
-            else service.assistantResult.requestControl(requestId, claimApproval, finished);
+            if (service != instance || assistantResult == null) finished.accept(false);
+            else assistantResult.requestControl(requestId, claimApproval, finished);
         });
     }
     static void cancelAssistantControl(String requestId) {
         PhoneUseService service = instance;
         if (service != null) service.main.post(() -> {
-            if (service.assistantResult != null) service.assistantResult.cancelControl(requestId);
+            if (assistantResult != null) assistantResult.cancelControl(requestId);
         });
     }
-    private void closeAssistantResult() {
+    private static void closeAssistantResult() {
         if (assistantResult == null) return;
         assistantResult.close();
         assistantResult = null;
-        unregisterReceiver(assistantScreenOff);
     }
     static void voiceInputChanged() {
+        if (assistantResult != null) assistantResult.voiceInputChanged();
         PhoneUseService service = instance;
         if (service == null) return;
         service.invalidate();
         if (service.floatingChat != null) service.floatingChat.voiceChanged();
-        if (service.assistantResult != null) service.assistantResult.voiceInputChanged();
         service.changed();
     }
     static void showFloatingChat(boolean expanded) throws Exception {
@@ -166,13 +159,18 @@ public final class PhoneUseService extends AccessibilityService {
             future.completeExceptionally(new IOException(t("휴대폰 제어가 중지되었습니다.")));
         Runnable cleanup = () -> {
             // A delayed cleanup from an earlier stop must not remove a newly enabled stop button.
-            if (service.gate.enabled()) return;
-            if (service.assistantResult != null) service.assistantResult.cancelControl();
+            if (service != instance || service.gate.enabled()) return;
+            if (assistantResult != null) assistantResult.cancelControl();
             service.invalidate(); service.removeStopButton(); service.changed();
         };
         if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else service.main.post(cleanup);
     }
-    @Override protected void onServiceConnected() { instance = this; gate.stop(); changed(); }
+    @Override protected void onServiceConnected() {
+        instance = this;
+        gate.stop();
+        if (assistantResult != null) assistantResult.attachOverlay(this);
+        changed();
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (!gate.enabled() || screen == null) return;
         int sourceWindow = event.getWindowId();
@@ -209,7 +207,7 @@ public final class PhoneUseService extends AccessibilityService {
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
         gate.stop(); for (CompletableFuture<JSONObject> future : pending) future.completeExceptionally(new IOException(t("접근성 연결이 끊어졌습니다.")));
-        closeAssistantResult();
+        if (assistantResult != null) assistantResult.detachOverlay(this);
         invalidate(); removeStopButton(); if (floatingChat != null) { floatingChat.close(); floatingChat = null; } if (instance == this) instance = null; changed();
     }
     private void changed() {

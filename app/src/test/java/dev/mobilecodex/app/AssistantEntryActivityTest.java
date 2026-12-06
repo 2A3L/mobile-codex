@@ -104,6 +104,7 @@ public class AssistantEntryActivityTest {
             drain(engine);
             assertEquals(List.of("Open settings"), turns);
         } finally {
+            PhoneUseService.closeFloatingForUpdate();
             activity.destroy();
             service.destroy();
             engine.io.shutdownNow();
