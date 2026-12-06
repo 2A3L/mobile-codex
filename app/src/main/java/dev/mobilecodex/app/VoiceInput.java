@@ -17,7 +17,8 @@ final class VoiceInput {
     static JSONObject begin(Context context, String origin, JSONObject draft) throws Exception {
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("Main thread required");
         if (active()) throw new IOException(t("이미 음성 입력 중입니다. 인식을 마치거나 취소해 주세요."));
-        if ((!origin.equals("main") && !origin.equals("floating")) || draft.optString("scope").isEmpty()) throw new IOException(t("입력할 대화를 먼저 열어 주세요."));
+        if ((!origin.equals("main") && !origin.equals("floating") && !origin.equals("assistant")) ||
+            draft.optString("scope").isEmpty()) throw new IOException(t("입력할 대화를 먼저 열어 주세요."));
         if (draft.optString("original").length() > 100000) throw new IOException(t("초안이 너무 깁니다. 내용을 나눠서 입력해 주세요."));
         JSONObject request = parse(draft.toString());
         request.put("origin", origin); request.put("receiptId", UUID.randomUUID().toString());

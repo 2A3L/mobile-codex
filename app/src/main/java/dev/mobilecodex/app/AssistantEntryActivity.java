@@ -1,34 +1,305 @@
 package dev.mobilecodex.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONObject;
 
 import java.io.IOException;
 
+import static dev.mobilecodex.app.core.Json.obj;
+
 public final class AssistantEntryActivity extends Activity {
+    private static final int MICROPHONE_REQUEST = 1;
+    private static final int PRIMARY = 0xfff1f6f7, SECONDARY = 0xffafbfca, ACCENT = 0xff93ebd4;
+    private InlineDictation dictation;
+    private Engine engine;
+    private JSONObject destination, outgoing;
+    private String transcript = "", outgoingAction;
+    private boolean resumed, requested, askingPermission;
+    private TextView status, words, control, keyboard;
+    private VoiceMeter meter;
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        try {
-            if (!Intent.ACTION_ASSIST.equals(getIntent().getAction())) return;
-            KeyguardManager keyguard = getSystemService(KeyguardManager.class);
-            if (keyguard != null && keyguard.isKeyguardLocked()) return;
-            try {
-                PhoneUseService.requireUnlocked(this);
-            } catch (IOException locked) {
+        if (savedInstanceState != null || !Intent.ACTION_ASSIST.equals(getIntent().getAction()) || !unlocked()) {
+            finish();
+            return;
+        }
+        engine = ((MobileCodexApp) getApplication()).engine();
+        buildPanel();
+        PhoneUseService.collapseFloatingForAssistant();
+        dictation = new InlineDictation(this, this::showRecognition, this::voiceEnded);
+        engine.handle("state", obj(), (value, error) -> runOnUiThread(() -> {
+            if (isFinishing()) return;
+            if (error != null) {
+                dictation.cancel();
+                showError(error.getMessage());
                 return;
             }
-            try {
-                PhoneUseService.showFloatingChat(true);
-            } catch (Exception unavailable) {
-                Toast.makeText(this, unavailable.getMessage(), Toast.LENGTH_LONG).show();
-                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            }
-        } finally {
-            // The request must target the app the user was using before invoking Assist.
+            destination = value;
+            sendWhenReady();
+        }));
+    }
+
+    private boolean unlocked() {
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (keyguard != null && keyguard.isKeyguardLocked()) return false;
+        try { PhoneUseService.requireUnlocked(this); return true; }
+        catch (IOException locked) { return false; }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        listenWhenFocused();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (Intent.ACTION_ASSIST.equals(intent.getAction()) && dictation != null && !dictation.busy()
+            && !askingPermission && outgoing == null && transcript.isBlank()) {
+            requested = false;
+            listenWhenFocused();
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) listenWhenFocused();
+        else if (dictation != null && (dictation.busy() || !transcript.isEmpty()) && !isFinishing()) finish();
+    }
+
+    private void listenWhenFocused() {
+        if (dictation == null || requested || askingPermission || !resumed || !hasWindowFocus() || isFinishing()) return;
+        if (!unlocked()) { finish(); return; }
+        requested = true;
+        if (engine.externalMicrophoneBusy()) { showError(getString(R.string.phone_external_in_progress)); return; }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            askingPermission = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE_REQUEST);
+            return;
+        }
+        try {
+            dictation.prepare(obj("scope", "assistant"));
+            engine.restoreAccount();
+            dictation.start();
+        } catch (Exception error) { showError(error.getMessage()); }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(requestCode, permissions, grants);
+        if (requestCode != MICROPHONE_REQUEST || isFinishing()) return;
+        askingPermission = false;
+        if (grants.length == 0 || grants[0] != PackageManager.PERMISSION_GRANTED) {
+            showError(getString(R.string.assistant_mic_denied));
+            return;
+        }
+        requested = false;
+        listenWhenFocused();
+    }
+
+    private void showRecognition(JSONObject state) {
+        String phase = state.optString("phase");
+        if ("idle".equals(phase) || isFinishing()) return;
+        status.setText(switch (phase) {
+            case "listening" -> R.string.assistant_listening;
+            case "transcribing" -> R.string.assistant_processing;
+            default -> R.string.assistant_starting;
+        });
+        String partial = state.optString("partial");
+        words.setText(partial);
+        words.setVisibility(partial.isBlank() ? View.GONE : View.VISIBLE);
+        keyboard.setVisibility(View.GONE);
+        meter.level = (float) state.optDouble("level", 0);
+        meter.invalidate();
+    }
+
+    private void voiceEnded(String text, String error) {
+        if (isFinishing() || !resumed) return;
+        if (!error.isEmpty()) { showError(error); return; }
+        if (text.isBlank()) return;
+        if (!hasWindowFocus() || !unlocked()) { finish(); return; }
+        transcript = text;
+        status.setText(R.string.assistant_processing);
+        sendWhenReady();
+    }
+
+    private void sendWhenReady() {
+        if (destination == null || transcript.isBlank() || !resumed || !hasWindowFocus() || isFinishing()) return;
+        JSONObject workspace = destination.optJSONObject("workspace");
+        outgoing = obj("text", transcript, "expectedThreadId", destination.optString("threadId"),
+            "workspaceKey", workspace == null ? "" : workspace.optString("key"), "expectedTurnId", destination.optString("turnId"));
+        outgoingAction = destination.optBoolean("busy") ? "chat.steer" : "chat.send";
+        transcript = "";
+        try {
+            PhoneUseService.showFloatingChat(false);
+            PhoneUseService.collapseFloatingForAssistant();
+        } catch (Exception ignored) { /* Chat responses remain available from the app. */ }
+        finish();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        if (dictation != null && (dictation.busy() || !transcript.isEmpty())) {
+            dictation.cancel();
+            transcript = "";
+            if (!isFinishing()) finish();
+        }
+        super.onPause();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        JSONObject args = outgoing;
+        outgoing = null;
+        if (args != null && unlocked()) {
+            engine.handle(outgoingAction, args, (value, error) -> {
+                if (error != null) runOnUiThread(() -> Toast.makeText(getApplicationContext(),
+                    error.getMessage(), Toast.LENGTH_LONG).show());
+            });
+        }
+    }
+
+    private void showError(String message) {
+        status.setText(R.string.assistant_try_again);
+        words.setText(message);
+        words.setVisibility(View.VISIBLE);
+        keyboard.setVisibility(View.VISIBLE);
+        meter.level = 0;
+        meter.invalidate();
+    }
+
+    private void requestControl() {
+        dictation.cancel();
+        if (!PhoneUseService.status(this).optBoolean("connected")) {
+            startActivity(PhoneUseService.settingsIntent(this));
             finish();
+            return;
+        }
+        var dialog = PhoneUseService.controlConsent(this, () -> {
+            try { PhoneUseService.enableFromUi(); control.setVisibility(View.GONE); }
+            catch (Exception error) { Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show(); }
+        }, () -> {}).create();
+        dialog.setOnDismissListener(ignored -> {
+            requested = false;
+            listenWhenFocused();
+        });
+        dialog.show();
+    }
+
+    private void openKeyboardFallback() {
+        dictation.cancel();
+        try { PhoneUseService.showFloatingChat(true); }
+        catch (Exception unavailable) {
+            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+        finish();
+    }
+
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private TextView label(int resource, int size, int color) {
+        TextView text = new TextView(this);
+        if (resource != 0) text.setText(resource);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        return text;
+    }
+
+    private TextView button(int resource, Runnable action) {
+        TextView button = label(resource, 14, ACCENT);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(12), 0, dp(12), 0);
+        button.setMinHeight(dp(48));
+        button.setFocusable(true);
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    private void buildPanel() {
+        FrameLayout backdrop = new FrameLayout(this);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(6), dp(8), dp(6));
+        GradientDrawable surface = new GradientDrawable();
+        surface.setColor(0xff17242d);
+        surface.setCornerRadius(dp(26));
+        surface.setStroke(dp(1), 0xff49636a);
+        card.setBackground(surface);
+        card.setElevation(dp(10));
+        FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        placement.setMargins(dp(14), 0, dp(14), dp(12));
+        backdrop.addView(card, placement);
+        backdrop.setOnApplyWindowInsetsListener((view, insets) -> {
+            int bottom = Build.VERSION.SDK_INT >= 30 ? insets.getInsets(WindowInsets.Type.systemBars()).bottom
+                : insets.getSystemWindowInsetBottom();
+            if (placement.bottomMargin != dp(12) + bottom) {
+                placement.bottomMargin = dp(12) + bottom;
+                card.setLayoutParams(placement);
+            }
+            return insets;
+        });
+        setContentView(backdrop);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        meter = new VoiceMeter();
+        row.addView(meter, new LinearLayout.LayoutParams(dp(38), dp(36)));
+        status = label(R.string.assistant_starting, 17, PRIMARY);
+        status.setPadding(dp(12), 0, dp(4), 0);
+        status.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        row.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView cancel = button(0, this::finish);
+        cancel.setText("×");
+        cancel.setTextSize(25);
+        cancel.setContentDescription(getString(R.string.assistant_cancel));
+        row.addView(cancel, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        card.addView(row);
+
+        words = label(0, 14, SECONDARY);
+        words.setMaxLines(3);
+        words.setPadding(dp(50), 0, dp(14), dp(8));
+        words.setVisibility(View.GONE);
+        card.addView(words);
+        control = button(R.string.assistant_enable_control, this::requestControl);
+        control.setVisibility(PhoneUseService.status(this).optBoolean("enabled") ? View.GONE : View.VISIBLE);
+        card.addView(control);
+        keyboard = button(R.string.assistant_write, this::openKeyboardFallback);
+        keyboard.setVisibility(View.GONE);
+        card.addView(keyboard);
+    }
+
+    private final class VoiceMeter extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float level;
+        VoiceMeter() { super(AssistantEntryActivity.this); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            paint.setColor(ACCENT);
+            for (int i = 0; i < 5; i++) {
+                float center = getWidth() / 2f + dp(6) * (i - 2);
+                float height = dp(5 + (2 - Math.abs(i - 2)) * (3 + 6 * level));
+                float middle = getHeight() / 2f;
+                canvas.drawRoundRect(center - dp(1.5f), middle - height / 2, center + dp(1.5f),
+                    middle + height / 2, dp(2), dp(2), paint);
+            }
         }
     }
 }

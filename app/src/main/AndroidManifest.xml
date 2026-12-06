@@ -51,7 +51,7 @@
         <activity android:name=".AssistantEntryActivity" android:exported="true"
             android:permission="android.permission.STATUS_BAR_SERVICE"
             android:excludeFromRecents="true" android:taskAffinity=""
-            android:theme="@android:style/Theme.NoDisplay">
+            android:launchMode="singleTop" android:theme="@style/AssistantVoiceTheme">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />

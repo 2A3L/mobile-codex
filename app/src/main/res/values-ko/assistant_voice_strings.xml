@@ -1,0 +1,10 @@
+<resources>
+    <string name="assistant_starting">마이크를 켜는 중…</string>
+    <string name="assistant_listening">듣고 있어요…</string>
+    <string name="assistant_processing">처리 중…</string>
+    <string name="assistant_try_again">음성 입력을 사용할 수 없어요</string>
+    <string name="assistant_mic_denied">Codex에 말하려면 마이크 권한을 허용해 주세요.</string>
+    <string name="assistant_cancel">음성 요청 취소</string>
+    <string name="assistant_enable_control">휴대폰 제어 허용</string>
+    <string name="assistant_write">텍스트로 입력</string>
+</resources>

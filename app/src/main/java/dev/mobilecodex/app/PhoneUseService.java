@@ -43,6 +43,10 @@ public final class PhoneUseService extends AccessibilityService {
             "status", enabled ? t("휴대폰 제어 켜짐") : connected ? t("접근성 연결됨 · 제어 꺼짐") : t("접근성 권한 필요"));
     }
     static void closeFloatingForUpdate() { PhoneUseService service = instance; if (service != null && service.floatingChat != null) service.floatingChat.close(); }
+    static void collapseFloatingForAssistant() {
+        PhoneUseService service = instance;
+        if (service != null && service.floatingChat != null) service.floatingChat.collapseForAction();
+    }
     static void voiceInputChanged() {
         PhoneUseService service = instance;
         if (service != null) { service.invalidate(); if (service.floatingChat != null) service.floatingChat.voiceChanged(); service.changed(); }

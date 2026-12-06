@@ -53,4 +53,25 @@ public class InlineDictationTest {
         dictation.denied();assertFalse(VoiceInput.active());var receipt=VoiceInput.pending(activity,"main").getJSONObject(0);
         assertEquals("",receipt.getString("text"));assertFalse(receipt.getString("error").isEmpty());assertEquals("draft",receipt.getString("original"));
     }
+    @Test public void assistantReceivesOnlyOneFinalTranscriptAndNoDraftReceipt() throws Exception {
+        List<String> sent = new ArrayList<>();
+        dictation = new InlineDictation(activity, state -> {}, (text, error) -> {
+            if (!text.isBlank() && error.isEmpty()) sent.add(text);
+        });
+        var cancelled = start();
+        cancelled.triggerOnReadyForSpeech(new Bundle());
+        cancelled.triggerOnPartialResults(result("partial"));
+        assertTrue(sent.isEmpty());
+        dictation.cancel();
+        cancelled.triggerOnResults(result("late cancelled result"));
+        var delivered = start();
+        delivered.triggerOnReadyForSpeech(new Bundle());
+        delivered.triggerOnResults(result("final voice command"));
+        delivered.triggerOnResults(result("late duplicate"));
+        assertEquals(List.of("final voice command"), sent);
+        assertFalse(VoiceInput.active());
+        assertTrue(delivered.isDestroyed());
+        assertEquals(0, VoiceInput.pending(activity, "main").length());
+        assertEquals(0, VoiceInput.pending(activity, "assistant").length());
+    }
 }

@@ -5,6 +5,7 @@ import android.os.*;
 import android.speech.*;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import static dev.mobilecodex.app.core.Json.*;
 import static dev.mobilecodex.app.core.Texts.t;
@@ -13,6 +14,7 @@ import static dev.mobilecodex.app.core.Texts.t;
 final class InlineDictation {
     private final Context context;
     private final Consumer<JSONObject> events;
+    private final BiConsumer<String, String> directResult;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
     private JSONObject request;
@@ -21,9 +23,12 @@ final class InlineDictation {
     private long started;
     private float level;
     private Runnable deadline;
-    InlineDictation(Context context, Consumer<JSONObject> events) { this.context = context; this.events = events; }
+    InlineDictation(Context context, Consumer<JSONObject> events) { this(context, events, null); }
+    InlineDictation(Context context, Consumer<JSONObject> events, BiConsumer<String, String> directResult) {
+        this.context = context; this.events = events; this.directResult = directResult;
+    }
     JSONObject prepare(JSONObject draft) throws Exception {
-        request = VoiceInput.begin(context, "main", draft);
+        request = VoiceInput.begin(context, directResult == null ? "main" : "assistant", draft);
         partial = ""; level = 0; started = 0;
         phase = "permission"; emit();
         return obj("requestId", request.optString("receiptId"));
@@ -41,7 +46,12 @@ final class InlineDictation {
             recognizer = SpeechRecognizer.createSpeechRecognizer(context);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 private boolean current() { return request == session; }
-                public void onReadyForSpeech(Bundle params) { if (current() && phase.equals("starting")) { phase = "listening"; started = SystemClock.elapsedRealtime(); emit(); if (deadline != null) handler.removeCallbacks(deadline); } }
+                public void onReadyForSpeech(Bundle params) {
+                    if (!current() || !phase.equals("starting")) return;
+                    phase = "listening"; started = SystemClock.elapsedRealtime(); emit();
+                    if (deadline != null) handler.removeCallbacks(deadline);
+                    if (directResult != null) timeout(20000);
+                }
                 public void onBeginningOfSpeech() { }
                 public void onRmsChanged(float rms) { if (current() && phase.equals("listening")) { level = Math.max(0, Math.min(1, (rms + 2) / 12)); emit(); } }
                 public void onBufferReceived(byte[] buffer) { }
@@ -55,7 +65,8 @@ final class InlineDictation {
                 public void onPartialResults(Bundle results) { if (current()) { partial = resultText(results); emit(); } }
                 public void onEvent(int type, Bundle params) { }
             });
-            Intent intent = VoiceInputActivity.recognitionIntent(AppLanguage.locale(context))
+            var language = directResult == null ? AppLanguage.locale(context) : context.getResources().getConfiguration().getLocales().get(0);
+            Intent intent = VoiceInputActivity.recognitionIntent(language)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             recognizer.startListening(intent);
             timeout(15000);
@@ -92,6 +103,12 @@ final class InlineDictation {
         if (deadline != null) handler.removeCallbacks(deadline);
         if (recognizer != null) { SpeechRecognizer old = recognizer; recognizer = null; try { old.cancel(); } catch (RuntimeException ignored) {} old.destroy(); }
         phase = "idle"; partial = ""; level = 0; started = 0;
+        if (directResult != null) {
+            VoiceInput.release(context, completed.optString("receiptId"));
+            emit();
+            directResult.accept(text, error);
+            return;
+        }
         try { VoiceInput.complete(context, completed, text, error); }
         catch (Exception failure) {
             // Do not discard a transcript when durable storage is full. Offer a selectable copy.
