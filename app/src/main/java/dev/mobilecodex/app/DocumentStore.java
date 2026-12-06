@@ -493,6 +493,12 @@ public final class DocumentStore {
         byte[] data = bytes(resolve(path), TEXT_LIMIT);
         return obj("path", path, "content", decode(data), "sha256", WorkspacePath.hash(data));
     }
+    synchronized Uri audioUri(String path) throws IOException {
+        if (generalSelected()) throw new IOException("Select the Android folder containing the audio file first.");
+        Node file = resolve(path);
+        if (file.directory()) throw new IOException("Select an audio file, not a folder.");
+        return file.uri;
+    }
     public synchronized Mutation prepare(String operation, JSONObject args) throws Exception {
         if (generalSelected()) return prepareLocal(operation, args);
         requireTree();

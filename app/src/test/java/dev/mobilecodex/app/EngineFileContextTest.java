@@ -2,11 +2,18 @@ package dev.mobilecodex.app;
 
 import android.app.Application;
 import android.content.Context;
+import dev.mobilecodex.app.core.RpcClient;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
@@ -18,7 +25,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
-import static dev.mobilecodex.app.core.Json.obj;
+import static dev.mobilecodex.app.core.Json.*;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -86,5 +93,54 @@ public class EngineFileContextTest {
         approval.decision.complete(true);
         assertStale(mutation);
         assertEquals("original", new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8));
+    }
+    @Test public void modelDeletionRequiresApprovalForTheSameRunningTurn() throws Exception {
+        LinkedBlockingQueue<Engine.Approval> prompts = new LinkedBlockingQueue<>();
+        engine.attach(new Engine.Ui() {
+            public void event(String name, JSONObject data) {}
+            public void approval(Engine.Approval approval) { prompts.add(approval); }
+        });
+        ByteArrayOutputStream replies = new ByteArrayOutputStream();
+        RpcClient rpc = new RpcClient(new ByteArrayInputStream(new byte[0]), replies, null);
+        Method request = Engine.class.getDeclaredMethod("onRequest", Object.class, String.class, JSONObject.class);
+        request.setAccessible(true);
+        JSONObject session = obj("id", "local", "codexThreadId", "remote", "workspaceKey", "", "messages", array());
+        try {
+            engine.io.submit(() -> {
+                assign("rpc", rpc);
+                assign("sessions", array(session));
+                assign("active", session);
+                assign("threadId", "local");
+                runningTurns().put("local", "turn");
+                return null;
+            }).get(5, TimeUnit.SECONDS);
+            JSONObject params = obj("threadId", "remote", "turnId", "turn", "tool", "mobile_delete",
+                "arguments", obj("path", source.getName()));
+            for (String outcome : new String[]{"deny", "obsolete", "approve"}) {
+                engine.io.submit(() -> {
+                    runningTurns().put("local", "turn");
+                    request.invoke(engine, 17, "item/tool/call", params);
+                    return null;
+                }).get(5, TimeUnit.SECONDS);
+                Engine.Approval prompt = prompts.poll(5, TimeUnit.SECONDS);
+                assertNotNull(prompt);
+                assertTrue("deletion must wait for approval", source.isFile());
+                assertEquals(0, replies.size());
+                if (outcome.equals("obsolete"))
+                    engine.io.submit(() -> { runningTurns().put("local", "replacement"); return null; }).get(5, TimeUnit.SECONDS);
+                prompt.decision.complete(!outcome.equals("deny"));
+                engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+                assertEquals(outcome.equals("approve"), parse(replies.toString(StandardCharsets.UTF_8)).getJSONObject("result").getBoolean("success"));
+                assertEquals(!outcome.equals("approve"), source.isFile());
+                replies.reset();
+            }
+        } finally { rpc.close(); }
+    }
+    private void assign(String name, Object value) throws Exception {
+        Field field = Engine.class.getDeclaredField(name); field.setAccessible(true); field.set(engine, value);
+    }
+    @SuppressWarnings("unchecked")
+    private Map<String, String> runningTurns() throws Exception {
+        Field field = Engine.class.getDeclaredField("runningTurns"); field.setAccessible(true); return (Map<String, String>) field.get(engine);
     }
 }

@@ -776,6 +776,12 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         catch (Exception e) { respond(id, null, e); }
                     }); return;
                 }
+                if (action.equals("ui.mediaSettings")) {
+                    runOnUiThread(() -> {
+                        try { startActivity(PhoneIntegrations.nowPlayingSettingsIntent()); respond(id, obj("ok", true), null); }
+                        catch (Exception e) { respond(id, null, e); }
+                    }); return;
+                }
                 if (action.equals("ui.phoneEnable")) {
                     runOnUiThread(() -> {
                         if (!PhoneUseService.status(MainActivity.this).optBoolean("connected")) {

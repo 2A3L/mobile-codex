@@ -1,0 +1,12 @@
+<resources>
+    <string name="now_playing_service_label">Mobile Codex playing media</string>
+    <string name="now_playing_permission_required">Enable Mobile Codex playing media in Android notification access settings to identify what is playing.</string>
+    <string name="phone_media_unavailable">Android media sessions are unavailable.</string>
+    <string name="phone_email_invalid_recipient">Provide one valid email address.</string>
+    <string name="phone_email_invalid_content">The email subject or body is missing or too long.</string>
+    <string name="phone_email_unavailable">Android could not open an email composer.</string>
+    <string name="phone_audio_grant_required">Select an audio file and grant access to it in Android before opening it.</string>
+    <string name="phone_audio_invalid_type">The selected document is not an audio file.</string>
+    <string name="phone_audio_unavailable">Android could not open a player for this audio.</string>
+    <string name="phone_music_unavailable">Android could not open the requested music app.</string>
+</resources>

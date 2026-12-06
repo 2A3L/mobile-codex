@@ -25,7 +25,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="false"
-        android:label="Mobile Codex"
+        android:label="${mobileCodexLabel}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
@@ -68,6 +68,14 @@
             android:label="@string/phone_use_label" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/phone_use_service" />
+        </service>
+        <service android:name=".NowPlayingNotificationListener" android:exported="false"
+            android:label="@string/now_playing_service_label" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data android:name="android.service.notification.default_filter_types" android:value="" />
+            <meta-data android:name="android.service.notification.disabled_filter_types" android:value="1,2,4,8" />
         </service>
         <service android:name=".EngineService" android:exported="false"
             android:foregroundServiceType="specialUse">

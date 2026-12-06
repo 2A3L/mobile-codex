@@ -355,7 +355,9 @@ public final class Engine {
             "sessionModel", active==null?"":active.optString("model"), "sessionEffort",active==null?"":active.optString("effort"),
             "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
             "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
-            "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
+            "phone", PhoneUseService.status(context), "phoneToolsAvailable", phoneToolsVersion() >= 1,
+            "phoneToolsCurrent", phoneToolsVersion() >= PhoneToolCatalog.VERSION,
+            "mediaStatus", obj("accessGranted", PhoneIntegrations.nowPlayingAccessGranted(context)),
             "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
             "directWorkspace", documents.directDirectory() != null, "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
     }
@@ -606,7 +608,7 @@ public final class Engine {
             if (active == null) {
                 threadId = "local-" + UUID.randomUUID();
                 active = obj("id", threadId, "sessionVersion", 2, "title", t("음성 대화"), "workspace", sessionWorkspaceName(),
-                    "workspaceKey", documents.key(), "model", model, "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1);
+                    "workspaceKey", documents.key(), "model", model, "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", PhoneToolCatalog.VERSION);
                 if (draftAgents.length() > 0) active.put("agents", new JSONArray(draftAgents.toString()));
                 draftAgents = new JSONArray(); sessions.put(active);
             }
@@ -1481,6 +1483,9 @@ public final class Engine {
         return session.has("sessionVersion") ? "" : session.optString("id");
     }
     private String activeCodexThreadId() { return codexThreadId(active); }
+    private int phoneToolsVersion() {
+        return activeCodexThreadId().isBlank() ? PhoneToolCatalog.VERSION : active.optInt("phoneToolsVersion");
+    }
     private JSONObject sessionByCodexThreadId(String remoteId) {
         if (remoteId == null || remoteId.isBlank()) return null;
         for (int i = 0; i < sessions.length(); i++) {
@@ -2078,7 +2083,7 @@ public final class Engine {
         if (target == null) {
             target = obj("id", localId, "sessionVersion", 2, "title", titleFor(text, args.optJSONArray("attachments")),
                 "workspace", sessionWorkspaceName(), "workspaceKey", documents.key(),
-                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "fastMode", false);
+                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", PhoneToolCatalog.VERSION, "fastMode", false);
             replacement.put(target);
         }
         JSONObject message = userMessage(text, args.optJSONArray("attachments"), null, args.optJSONArray("mentions"));
@@ -2239,7 +2244,7 @@ public final class Engine {
             candidateLocalId = "local-" + UUID.randomUUID();
             candidate = obj("id", candidateLocalId, "sessionVersion", 2, "codexThreadId", candidateRemoteId,
                 "title", titleFor(text, attachmentIds), "workspace", sessionWorkspaceName(), "workspaceKey", documents.key(), "model", actualModel,
-                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1, "fastMode", false,
+                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", PhoneToolCatalog.VERSION, "consultToolsVersion", 1, "fastMode", false,
                 "effort",effort,"codexName",defaults.optString("name","Codex"),"codexAlias",defaults.optString("alias"));
         } else {
             if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
@@ -2372,7 +2377,7 @@ public final class Engine {
         if(title.length()>72)title=title.substring(0,72);
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(분기)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
-            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
+            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",PhoneToolCatalog.VERSION,"consultToolsVersion",1,
             "forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
         JSONArray agents=source.optJSONArray("agents"),freshAgents=new JSONArray();
         if(agents!=null)for(int i=0;i<agents.length();i++){
@@ -2803,18 +2808,28 @@ public final class Engine {
                     result -> connection.respond(id, result));
                 return;
             }
+            Reply toolReply = (result, error) -> {
+                try { connection.respond(id, ToolCatalog.result(error == null, error == null ? result.toString() : error.getMessage())); }
+                catch (IOException ignored) { }
+            };
+            if (tool.equals("mobile_delete")) {
+                String requestTurn = p.optString("turnId");
+                if (connection != rpc || requestTurn.isBlank() || !requestTurn.equals(runningTurns.get(requestThreadId)))
+                    throw new IOException("The deletion request no longer belongs to a running turn.");
+                requireMutationPermission(tool);
+                DocumentStore.Mutation mutation = withWorkspace(requestWorkspaceKey, () -> documents.prepare(tool, args));
+                approveMutation(mutation, requestWorkspaceKey, requestThreadId, requestTurn, toolReply);
+                return;
+            }
             String previousToolThread = toolRequestThread;
             toolRequestThread = requestThreadId;
             try { withWorkspace(requestWorkspaceKey, () -> {
-                if (PhoneToolCatalog.NAMES.contains(tool)) {
-                    if (tool.equals("mobile_phone_action") && permissionMode.equals("read-only"))
+                if (PhoneToolCatalog.contains(tool)) {
+                    if (PhoneToolCatalog.ACTIONS.contains(tool) && permissionMode.equals("read-only"))
                         throw new IOException(t("읽기 전용 모드에서는 화면 조회만 가능합니다. 조작하려면 작업 권한을 변경해 주세요."));
-                    connection.respond(id, PhoneUseService.execute(context, tool, args));
+                    connection.respond(id, executePhoneTool(tool, args));
                 } else if (ToolCatalog.WRITE.contains(tool)) {
-                    mutate(tool, args, false, (result, error) -> {
-                        try { connection.respond(id, ToolCatalog.result(error == null, error == null ? result.toString() : error.getMessage())); }
-                        catch (IOException ignored) {}
-                    });
+                    mutate(tool, args, false, toolReply);
                 } else {
                     JSONObject result = switch (tool) {
                         case "mobile_list" -> documents.list(args.optString("path", ""));
@@ -2830,18 +2845,29 @@ public final class Engine {
             if (connection != null) try { connection.respond(id, ToolCatalog.result(false, unwrap(e).getMessage())); } catch (IOException ignored) {}
         }
     }
+    private JSONObject executePhoneTool(String tool, JSONObject args) throws Exception {
+        if (tool.equals("mobile_phone_play_audio"))
+            args = obj("contentUri", documents.audioUri(args.getString("path")).toString());
+        return PhoneUseService.execute(context, tool, args);
+    }
     private void mutate(String operation, JSONObject args, boolean interactive, Reply reply) throws Exception {
-        if (!ToolCatalog.WRITE.contains(operation)) throw new IOException(t("지원하지 않는 파일 작업입니다."));
-        if (permissionMode.equals("read-only")) throw new IOException(t("현재 읽기 전용 모드입니다. 권한 설정을 변경해 주세요."));
-        if (pendingApproval != null && !pendingApproval.decision.isDone()) throw new IOException(t("다른 변경 사항을 확인 중입니다. 한 번에 하나씩 요청해 주세요."));
+        requireMutationPermission(operation);
         DocumentStore.Mutation mutation = documents.prepare(operation, args);
         if (!interactive) {
             JSONObject result = documents.commit(mutation); filesChanged(result); reply.complete(result, null); return;
         }
+        approveMutation(mutation, documents.key(), threadId, "", reply);
+    }
+    private void requireMutationPermission(String operation) throws IOException {
+        if (!ToolCatalog.WRITE.contains(operation)) throw new IOException(t("지원하지 않는 파일 작업입니다."));
+        if (permissionMode.equals("read-only")) throw new IOException(t("현재 읽기 전용 모드입니다. 권한 설정을 변경해 주세요."));
+        if (pendingApproval != null && !pendingApproval.decision.isDone()) throw new IOException(t("다른 변경 사항을 확인 중입니다. 한 번에 하나씩 요청해 주세요."));
+    }
+    private void approveMutation(DocumentStore.Mutation mutation, String approvalWorkspaceKey,
+            String approvalThread, String requestTurn, Reply reply) throws Exception {
         Approval approval = new Approval(mutation.title, mutation.preview);
-        String approvalWorkspaceKey = documents.key();
         pendingApproval = approval;
-        String approvalThread = threadId;
+        RpcClient approvalConnection = rpc;
         JSONObject approvalSession = session(approvalThread);
         if (approvalSession != null) { approvalSession.put("approvalPending", true); persist(); publish(); }
         ScheduledFuture<?> timeout = approvalTimer.schedule(() -> approval.decision.complete(false), 10, TimeUnit.MINUTES);
@@ -2852,14 +2878,17 @@ public final class Engine {
                 JSONObject finishedApprovalSession = session(approvalThread);
                 if (finishedApprovalSession != null) { finishedApprovalSession.put("approvalPending", false); persist(); publish(); }
                 if (error != null || !Boolean.TRUE.equals(approved)) throw new IOException(t("사용자가 변경을 취소했습니다."));
-                if (!approvalWorkspaceKey.equals(documents.key())) throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
-                JSONObject result = documents.commit(mutation);
-                filesChanged(result); reply.complete(result, null);
+                if (!requestTurn.isBlank() && (approvalConnection != rpc || !requestTurn.equals(runningTurns.get(approvalThread))))
+                    throw new IOException("The deletion was cancelled because its turn ended.");
+                if (permissionMode.equals("read-only")) throw new IOException(t("현재 읽기 전용 모드입니다. 권한 설정을 변경해 주세요."));
+                if (requestTurn.isBlank() && !approvalWorkspaceKey.equals(documents.key())) throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+                JSONObject result = withWorkspace(approvalWorkspaceKey, () -> documents.commit(mutation));
+                filesChanged(result, approvalThread); reply.complete(result, null);
             } catch (Throwable e) { reply.complete(null, unwrap(e)); }
             finally { drainAgentConsents(); }
         }, io);
         Ui current = ui;
-        taskNotification("approval", t("승인 필요"), approval.title, threadId, approval.id);
+        taskNotification("approval", t("승인 필요"), approval.title, approvalThread, approval.id);
         if (current != null) current.approval(approval);
         for (Ui observer : observers) if (observer != current) observer.approval(approval);
         if (current == null && observers.isEmpty()) approval.decision.complete(false);
@@ -2929,9 +2958,12 @@ public final class Engine {
         finally { if (switched) documents.selectProject(previous); }
     }
     private void filesChanged(JSONObject result) {
+        filesChanged(result, toolRequestThread.isBlank() ? threadId : toolRequestThread);
+    }
+    private void filesChanged(JSONObject result, String ownerThread) {
         try {
             JSONObject payload = new JSONObject(result.toString());
-            payload.put("threadId", toolRequestThread.isBlank() ? threadId : toolRequestThread);
+            payload.put("threadId", ownerThread);
             event("files.changed", payload);
         } catch (Exception ignored) { event("files.changed", result); }
     }
@@ -3002,14 +3034,14 @@ public final class Engine {
         for(int i=0;i<all.length();i++){
             JSONObject tool=all.getJSONObject(i);String name=tool.optString("name");
             if(name.equals("mobile_consult_pro"))continue;
-            if(mode.equals("read")&&!ToolCatalog.READ.contains(name)&&!Set.of("mobile_phone_status","mobile_phone_apps","mobile_phone_screen").contains(name))continue;
+            if(mode.equals("read")&&!ToolCatalog.READ.contains(name)&&!PhoneToolCatalog.READ.contains(name))continue;
             out.put(mcp?obj("name",name,"description",tool.optString("description"),"inputSchema",tool.getJSONObject("inputSchema")):tool);
         }
         return out;
     }
     private void roomTool(JSONObject lease,String tool,JSONObject args,Reply reply) throws Exception {
         String mode=lease.optString("mode"),key=lease.optString("projectKey"),roomId=lease.optString("roomId");
-        boolean read=ToolCatalog.READ.contains(tool)||Set.of("mobile_phone_status","mobile_phone_apps","mobile_phone_screen").contains(tool);
+        boolean read=ToolCatalog.READ.contains(tool)||PhoneToolCatalog.READ.contains(tool);
         if(mode.equals("chat")||(!read&&!mode.equals("write")))throw new IOException(t("이 에이전트에게 허용되지 않은 도구입니다."));
         if(!read&&permissionMode.equals("read-only"))throw new IOException(t("앱의 파일 권한이 읽기 전용입니다."));
         if(!read&&roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("승인한 명령이 실행 중입니다. 명령이 끝난 뒤 다음 작업을 요청해 주세요."));
@@ -3043,7 +3075,7 @@ public final class Engine {
         JSONObject result=withWorkspace(key,()->{
             documents.requireWorkspaceAvailable();
             if(ToolCatalog.WRITE.contains(tool))return documents.commit(documents.prepare(tool,args));
-            if(PhoneToolCatalog.NAMES.contains(tool))return PhoneUseService.execute(context,tool,args);
+            if(PhoneToolCatalog.contains(tool))return executePhoneTool(tool,args);
             return switch(tool){case "mobile_read"->documents.read(args.getString("path"));case "mobile_list"->documents.list(args.optString("path"));case "mobile_search"->documents.search(args.getString("query"));default->throw new IOException("Unsupported mobile tool");};
         });
         if(!read)event("files.changed",obj("roomId",roomId));reply.complete(result,null);

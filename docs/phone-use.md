@@ -1,13 +1,13 @@
 # Android phone use — 0.1.8 alpha
 
-Codex can operate the phone through four app-server dynamic tools. This is a native Android AccessibilityService integration; it needs no root, ADB, separate PC, or Termux setup. Model inference still uses the online AI service.
+Codex operates apps through Android AccessibilityService and uses Android intents for email, audio files and music apps. Model inference still uses the online AI service.
 
 ## Use
 
 1. Install the updated APK. Open **Settings → Tools → Phone control → Accessibility settings**.
 2. Enable **Mobile Codex phone control** in Android settings, then return to the app. Some sideloaded installations require the user to allow restricted settings from Android's app information screen first. The app does not bypass this OS permission.
 3. Press **Enable phone control** and accept the on-device disclosure. Accessibility access alone does not arm automation. The app explains that screen text/images may be sent to the model and retained in Codex history.
-4. Start a **new conversation** and describe the task, for example: “Open Calculator and calculate 125 × 48. Check the result on screen.” Conversations created before this version keep their original dynamic tool catalog; their history is not rewritten or discarded. Settings identifies these older threads.
+4. Describe the task, for example: “Open Calculator and calculate 125 × 48. Check the result on screen.” If the chat was created with an older catalog, use the control above the composer to continue from a copy of its history with the current tools.
 5. Use **Stop phone control** floating over the screen or the in-app stop button at any time. Drag the floating button if it covers another app's controls. Stopping control does not delete the conversation or its draft. Chat stop, engine shutdown and connection loss also disarm phone control. A process/service restart requires enabling it again.
 
 ## Tools
@@ -18,6 +18,12 @@ Codex can operate the phone through four app-server dynamic tools. This is a nat
 | `mobile_phone_apps` | Launchable app labels and package names, using launcher-intent package visibility |
 | `mobile_phone_screen` | Current app/window, visible node labels and ids, bounds, physical pixel size, snapshot id; optional JPEG screenshot on Android 11+ |
 | `mobile_phone_action` | Tap/long press by node or coordinates; replace text; forward/backward node scroll; swipe; back/home/recents/notifications/quick settings; open an app by package |
+| `mobile_phone_compose_email` | Bring up a prefilled draft in an installed email app for review and sending |
+| `mobile_phone_play_audio` | Open an audio file from a folder selected by the user in an Android player |
+| `mobile_phone_open_music` | Launch an Android music app |
+| `mobile_phone_now_playing` | Read the title and artist of the active player through Android's media-session metadata |
+
+Use **Settings → Tools** to grant the separate Android notification access for the current-track lookup. The app reads the active media session only when requested and does not read notification messages. Audio in a private app such as WhatsApp can be played by navigating to the visible message in that app. A file selected through Android's folder picker can also be opened with the audio tool.
 
 Actions return whether Android accepted the operation. They do not claim the requested task succeeded. The agent is instructed to inspect the resulting screen and verify the outcome. These tools coexist with the existing file tools, plugins, skills, MCP and shell runtime.
 

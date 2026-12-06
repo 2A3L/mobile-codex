@@ -26,7 +26,7 @@ public final class ToolCatalog {
             obj("path", str("Existing relative path"), "name", str("New base name, no slashes")), "path", "name"));
         out.put(tool("mobile_move", "Move an entry to another directory within the selected folder, if its Android document provider supports moving.",
             obj("path", str("Existing relative path"), "destination", str("Relative destination directory")), "path", "destination"));
-        out.put(tool("mobile_delete", "Delete a file or directory from the selected folder. For files up to 32 MiB the app also saves a recovery copy. Directory deletion is recursive when supported by the provider.",
+        out.put(tool("mobile_delete", "Request approval to delete a file or directory from the selected folder. For files up to 32 MiB the app also saves a recovery copy. Directory deletion is recursive when supported by the provider.",
             obj("path", str("Relative path")), "path"));
         PhoneToolCatalog.append(out);
         return out;

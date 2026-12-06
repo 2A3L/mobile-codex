@@ -1,0 +1,12 @@
+<resources>
+    <string name="now_playing_service_label">Reproducción en curso para Mobile Codex</string>
+    <string name="now_playing_permission_required">Activa Reproducción en curso para Mobile Codex en el acceso a notificaciones de Android para identificar lo que está sonando.</string>
+    <string name="phone_media_unavailable">Las sesiones multimedia de Android no están disponibles.</string>
+    <string name="phone_email_invalid_recipient">Indica una dirección de correo válida.</string>
+    <string name="phone_email_invalid_content">Falta el asunto o el cuerpo del correo, o supera la longitud admitida.</string>
+    <string name="phone_email_unavailable">Android no pudo abrir el editor de correo.</string>
+    <string name="phone_audio_grant_required">Selecciona un archivo de audio en Android y concede acceso antes de abrirlo.</string>
+    <string name="phone_audio_invalid_type">El documento seleccionado no es un archivo de audio.</string>
+    <string name="phone_audio_unavailable">Android no pudo abrir un reproductor para este audio.</string>
+    <string name="phone_music_unavailable">Android no pudo abrir la aplicación de música solicitada.</string>
+</resources>

@@ -508,6 +508,14 @@ html[data-theme=dark] .inline-link { text-decoration-color: rgba(124, 179, 255, 
 .jump-latest:active { transform: translateX(-50%) scale(.96); }
 .jump-latest svg { width: 16px; height: 16px; }
 
+.phone-chat-help {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--s-1) var(--s-3); max-width: var(--content-width);
+  margin: 0 auto var(--s-2); padding-inline: var(--s-2);
+  color: var(--text-2); font-size: var(--fs-sm);
+}
+.phone-chat-help button { min-height: var(--touch); white-space: normal; }
+
 .composer {
   position: relative; max-width: var(--content-width); margin: 0 auto;
   padding: var(--s-2) var(--s-2) var(--s-1) var(--s-3);

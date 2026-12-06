@@ -1,6 +1,7 @@
 plugins { id 'com.android.application' }
 
 def suppliedSigningStore = System.getenv('MOBILE_CODEX_KEYSTORE')
+def sideBySide = providers.gradleProperty('mobileCodexSideBySide').map { it.toBoolean() }.getOrElse(false)
 
 android {
     namespace 'dev.mobilecodex.app'
@@ -8,6 +9,7 @@ android {
     buildFeatures { buildConfig true }
     defaultConfig {
         applicationId 'dev.mobilecodex.app'
+        manifestPlaceholders.mobileCodexLabel = 'Mobile Codex'
         minSdk 29
         targetSdk 35
         versionCode 82
@@ -39,7 +41,13 @@ android {
         }
     }
     buildTypes {
-        debug { if (suppliedSigningStore) signingConfig signingConfigs.provided }
+        debug {
+            if (suppliedSigningStore) signingConfig signingConfigs.provided
+            if (sideBySide) {
+                applicationIdSuffix '.assistant'
+                manifestPlaceholders.mobileCodexLabel = 'Mobile Codex Assistant'
+            }
+        }
         release {
             debuggable false
             minifyEnabled false

@@ -29,6 +29,7 @@
   const toolCache = [null, null, null];
   let updateState = {}, updateSourceDirty = false, updateRequestPending = false;
   let linuxStatusError = '', linuxRequestPending = false;
+  let phoneChatActionPending = false;
   let textSizePercent = 100;
   function call(action, args = {}) {
     return new Promise((resolve, reject) => {
@@ -264,6 +265,11 @@
     try { const value = JSON.parse(localStorage.getItem(contextScope(scope)) || '{}'); return {attachments:Array.isArray(value.attachments) ? value.attachments : [], mentions:Array.isArray(value.mentions) ? value.mentions : [], skills:Array.isArray(value.skills) ? value.skills : [], consultPro:false}; }
     catch { return {attachments:[], mentions:[], skills:[], consultPro:false}; }
   }
+  function restoreDraftValues(scope, next) {
+    try { $('prompt').value = localStorage.getItem(scope) || ''; } catch { $('prompt').value = ''; }
+    draftContext = restoreContext(scope); renderDraftContext();
+    draftOptions = restoreOptions(scope, next);
+  }
   function migrateDraftToGeneral(sourceScope, targetScope) {
     try {
       const targetHasContent = localStorage.getItem(targetScope) !== null || localStorage.getItem(contextScope(targetScope)) !== null;
@@ -313,8 +319,7 @@
     const createdBySend = sending && consultAccount === sending.consultAccount && consultAccount === draftConsultAccount && !state.threadId && next.threadId && state.cwd === next.cwd && state.workspace?.key === next.workspace?.key;
     draftScope = scope; draftConsultAccount = consultAccount; hideAutocomplete(); closeComposerAddMenu(false);
     if (createdBySend) { sending.scopes.add(scope); saveDraft(); saveOptions(); }
-    else { try { $('prompt').value = localStorage.getItem(scope) || ''; } catch { $('prompt').value = ''; } draftContext = restoreContext(scope); renderDraftContext(); }
-    if (!createdBySend) draftOptions = restoreOptions(scope,next);
+    else restoreDraftValues(scope, next);
     modelKey = '';
     if (draftOptions.fastMode === undefined) draftOptions.fastMode = next.fastMode === true;
     $('model').value = [...$('model').options].some(o => o.value === draftOptions.model) ? draftOptions.model : '';
@@ -382,7 +387,7 @@
     $('voice-input').disabled = !draftScope || voiceStarting || voiceActive || !!sending || !!liveUi?.active();
     liveUi?.update();
     $('voice-input').setAttribute('aria-busy', String(voiceStarting || voiceActive));
-    $('send').disabled = ((!$('prompt').value.trim() && !(draftContext.attachments || []).length) || !!sending || voiceStarting || voiceActive || (state.workspace?.selected && state.workspace.available === false));
+    $('send').disabled = ((!$('prompt').value.trim() && !(draftContext.attachments || []).length) || !!sending || phoneChatActionPending || voiceStarting || voiceActive || (state.workspace?.selected && state.workspace.available === false));
     const queued=groupBusy(), steering=state.busy && !!state.turnId && !queued;
     const immediate=$('queue-steer-now');
     immediate.hidden=!queued||!state.turnId||!state.agentRun?.active?.includes('codex');
@@ -1561,7 +1566,9 @@
   async function forkChat(id,untilMessageId='',scope=queueScope()) {
     if(projectWorkBusy()||state.sessionStorage?.recoveryRequired)return;
     if(scope.expectedThreadId!==(state.threadId||'')||scope.workspaceKey!==(state.workspace?.key||''))return;
-    await call('chat.fork',{...scope,id,untilMessageId});sidebar(false);toast(t('새 대화로 분기했습니다.'));
+    const result = await call('chat.fork',{...scope,id,untilMessageId});
+    sidebar(false);toast(t('새 대화로 분기했습니다.'));
+    return result;
   }
   function sessionAction(session) {
     $('session-actions-title').textContent = session.title || t('대화 관리');
@@ -1621,6 +1628,21 @@
     }
     if (!projects.length && !generalFolderAvailable()) target.append(button(t('작업 폴더 선택'), pickFolder, 'project-button'));
   }
+  function phoneChatStep() {
+    const phone = state.phone;
+    if (typeof phone?.connected !== 'boolean') return null;
+    if (state.threadId && state.phoneToolsAvailable === false)
+      return {action:'fork', label:'휴대폰 도구로 계속하기', text:'이 대화를 휴대폰 도구가 있는 새 대화에서 이어갈 수 있습니다.'};
+    if (!phone.connected)
+      return {action:'settings', label:'접근성 설정 열기', text:'다른 앱을 조작하려면 Android에서 Mobile Codex 접근성을 켜세요.'};
+    if (!phone.enabled)
+      return {action:'enable', label:'휴대폰 제어 켜기', text:'접근성 연결됨 · 제어 꺼짐'};
+    if (state.permissions === 'read-only')
+      return {action:'permissions', label:'작업 권한', text:'읽기 전용 모드에서는 화면 조회만 가능합니다. 조작하려면 작업 권한을 변경해 주세요.'};
+    if (state.threadId && state.phoneToolsCurrent === false)
+      return {action:'fork', label:'새 휴대폰 도구 사용', text:'이 대화에서 기본 화면 조작을 사용할 수 있습니다.'};
+    return null;
+  }
   function renderPhone() {
     const phone = state.phone || {};
     $('phone-status').textContent = phone.status || t('접근성 설정에서 Mobile Codex 휴대폰 제어를 켜 주세요.');
@@ -1629,7 +1651,54 @@
     $('phone-disable').hidden = !phone.enabled;
     $('phone-stop-banner').hidden = !phone.enabled;
     $('phone-thread-note').hidden = state.phoneToolsAvailable !== false;
+    if (!$('phone-thread-note').hidden) $('phone-thread-note').textContent = t('이 대화를 휴대폰 도구가 있는 새 대화에서 이어갈 수 있습니다.');
+    const step = phoneChatStep(), action = $('phone-chat-action'), status = $('phone-chat-status');
+    $('phone-chat-help').hidden = !step;
+    if (step) {
+      const label = t(step.label), text = t(step.text);
+      if (action.textContent !== label) action.textContent = label;
+      if (status.textContent !== text) status.textContent = text;
+      action.disabled = phoneChatActionPending || (step.action === 'fork' &&
+        (projectWorkBusy() || !!sending || voiceStarting || voiceActive || !!state.sessionStorage?.recoveryRequired));
+    }
     $('phone-screenshot-note').textContent = phone.screenshotsSupported === false ? t('Android 10에서는 화면 요소를 읽어 조작합니다. 스크린샷은 Android 11 이상에서 지원합니다.') : t('화면 위의 중지 버튼으로 즉시 끌 수 있습니다. 앱 프로세스가 다시 시작되면 제어는 꺼집니다.');
+    const access = state.mediaStatus?.accessGranted;
+    $('phone-media-controls').hidden = typeof access !== 'boolean';
+    if (typeof access === 'boolean') $('phone-media-status').textContent = t(access ? '알림 접근 권한이 켜져 있습니다.' : '알림 접근 권한이 필요합니다.');
+  }
+  async function continueWithPhoneTools() {
+    if (sending || voiceStarting || voiceActive || !draftScope) return;
+    const source = draftScope, account = draftConsultAccount, original = state.threadId, workspace = state.workspace?.key || '';
+    saveDraft(); saveOptions();
+    const result = await forkChat(original);
+    if (!result?.threadId || result.threadId === original || (result.workspace?.key || '') !== workspace ||
+      consultAccountScope(result) !== account) return;
+    const target = 'draft:' + C.draftKey(workspace, result.threadId);
+    try {
+      const keys = scope => [scope, contextScope(scope), optionsScope(scope), consultScope(scope, account)];
+      const sourceKeys = keys(source);
+      keys(target).forEach((key, index) => {
+        const value = localStorage.getItem(sourceKeys[index]);
+        if (value !== null && localStorage.getItem(key) === null) localStorage.setItem(key, value);
+      });
+    } catch {}
+    if (draftConsultAccount !== account || (state.workspace?.key || '') !== workspace) return;
+    if (draftScope === target) {
+      restoreDraftValues(target, state); modelKey = ''; render(state); sizeComposer();
+    } else if (draftScope === source) render(result);
+  }
+  async function runPhoneChatAction() {
+    const step = phoneChatStep();
+    if (!step || phoneChatActionPending) return;
+    phoneChatActionPending = true; renderPhone(); updateSend();
+    try {
+      switch (step.action) {
+        case 'settings': await call('ui.phoneSettings'); break;
+        case 'enable': await enablePhone(); break;
+        case 'permissions': show('options-dialog'); break;
+        case 'fork': await continueWithPhoneTools(); break;
+      }
+    } finally { phoneChatActionPending = false; renderPhone(); updateSend(); }
   }
   async function enablePhone() {
     const result = await call('ui.phoneEnable');
@@ -2662,7 +2731,7 @@
     const immediate=queueSteerNow;queueSteerNow=false;
     if (state.workspace?.selected && state.workspace.available === false) { toast(t('먼저 로컬 폴더를 연결해 주세요.')); return; }
     const value = $('prompt').value, text = value.trim();
-    if ((!text && !draftContext.attachments.length) || sending || voiceStarting || voiceActive) return;
+    if ((!text && !draftContext.attachments.length) || sending || phoneChatActionPending || voiceStarting || voiceActive) return;
     if (!state.models.some(m => (m.model || m.id) === $('model').value)) { toast(t('모델 목록을 새로고침해 주세요.')); return; }
     const queueKey=JSON.stringify([state.threadId||'',state.workspace?.key||'',text,$('model').value,$('effort').value,!!draftOptions.fastMode,chatIconsEnabled]);
     const retryQueue=queueRequest?.key===queueKey;
@@ -2854,6 +2923,8 @@
   on('storage-access', () => call('ui.storageAccess')); on('theme', setTheme, 'change');
   on('devtools-check', checkDevtools);
   on('floating-chat', () => call('ui.floatingChat')); on('phone-settings', () => call('ui.phoneSettings')); on('phone-enable', enablePhone);
+  on('phone-media-settings', () => call('ui.mediaSettings'));
+  on('phone-chat-action', runPhoneChatAction);
   on('phone-disable', stopPhone); on('phone-stop-banner', stopPhone);
   ['edit-config', 'tools-config'].forEach(id => on(id, config)); on('config-save', async () => { await call('config.save', {content: $('config-editor').value}); configOriginal = $('config-editor').value; await call('runtime.start'); close('config-dialog'); toast(t('설정을 적용했습니다.')); });
   function terminalControls() {

@@ -1,0 +1,12 @@
+<resources>
+    <string name="now_playing_service_label">Mobile Codex 재생 중인 미디어</string>
+    <string name="now_playing_permission_required">현재 재생 중인 미디어를 확인하려면 Android 알림 접근 설정에서 Mobile Codex 재생 중인 미디어를 허용하세요.</string>
+    <string name="phone_media_unavailable">Android 미디어 세션을 사용할 수 없습니다.</string>
+    <string name="phone_email_invalid_recipient">올바른 이메일 주소 하나를 입력하세요.</string>
+    <string name="phone_email_invalid_content">이메일 제목 또는 본문이 없거나 너무 깁니다.</string>
+    <string name="phone_email_unavailable">Android에서 이메일 작성 화면을 열 수 없습니다.</string>
+    <string name="phone_audio_grant_required">Android에서 오디오 파일을 선택하고 접근 권한을 허용하세요.</string>
+    <string name="phone_audio_invalid_type">선택한 문서는 오디오 파일이 아닙니다.</string>
+    <string name="phone_audio_unavailable">Android에서 이 오디오를 재생할 앱을 열 수 없습니다.</string>
+    <string name="phone_music_unavailable">Android에서 요청한 음악 앱을 열 수 없습니다.</string>
+</resources>

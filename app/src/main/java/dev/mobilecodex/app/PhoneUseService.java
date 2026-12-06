@@ -101,8 +101,11 @@ public final class PhoneUseService extends AccessibilityService {
     }
     private void invalidate() { revision++; if (screen != null) { screen.close(); screen = null; } }
     private void requireUnlocked() throws IOException {
-        KeyguardManager lock = getSystemService(KeyguardManager.class);
-        PowerManager power = getSystemService(PowerManager.class);
+        requireUnlocked(this);
+    }
+    private static void requireUnlocked(Context context) throws IOException {
+        KeyguardManager lock = context.getSystemService(KeyguardManager.class);
+        PowerManager power = context.getSystemService(PowerManager.class);
         if ((lock != null && lock.isDeviceLocked()) || (power != null && !power.isInteractive()))
             throw new IOException(t("기기의 잠금을 직접 해제하고 화면을 켜 주세요."));
     }
@@ -161,6 +164,10 @@ public final class PhoneUseService extends AccessibilityService {
     }
     static JSONObject execute(Context context, String tool, JSONObject args) throws Exception {
         if (tool.equals("mobile_phone_status")) return ToolCatalog.result(true, status(context).toString());
+        if (tool.equals("mobile_phone_now_playing")) {
+            requireUnlocked(context);
+            return ToolCatalog.result(true, PhoneIntegrations.nowPlaying(context).toString());
+        }
         PhoneUseService service = instance;
         if (service == null) throw new IOException(t("접근성 서비스가 연결되어 있지 않습니다. 설정 → 도구 → 접근성 설정을 열어 주세요."));
         long ticket = service.gate.ticket(); CompletableFuture<JSONObject> future = new CompletableFuture<>();
@@ -173,6 +180,17 @@ public final class PhoneUseService extends AccessibilityService {
                     case "mobile_phone_apps" -> service.success(future, ticket, service.apps());
                     case "mobile_phone_screen" -> service.observe(args, ticket, future);
                     case "mobile_phone_action" -> service.act(args, ticket, future);
+                    case "mobile_phone_compose_email", "mobile_phone_play_audio", "mobile_phone_open_music" -> {
+                        service.requireAutomationView();
+                        JSONObject result = switch (tool) {
+                            case "mobile_phone_compose_email" -> PhoneIntegrations.composeEmail(service,
+                                args.getString("recipient"), args.getString("subject"), args.getString("body"));
+                            case "mobile_phone_play_audio" -> PhoneIntegrations.playAudio(service, args.getString("contentUri"));
+                            default -> PhoneIntegrations.openMusic(service, args.optString("package"));
+                        };
+                        service.invalidate();
+                        service.success(future, ticket, result);
+                    }
                     default -> throw new IOException(t("알 수 없는 휴대폰 도구입니다."));
                 }
             } catch (Exception e) { future.completeExceptionally(e); }
