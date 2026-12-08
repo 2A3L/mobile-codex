@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.MotionEvent;
@@ -43,6 +44,8 @@ public final class SharedAudioActivity extends Activity {
         play = new Button(this);
         play.setText(R.string.phone_shared_audio_play);
         play.setFilterTouchesWhenObscured(true);
+        // The touch filter makes this plain playback control sensitive by default on Android 14+.
+        if (Build.VERSION.SDK_INT >= 34) play.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_NO);
         play.setOnTouchListener((view, event) -> (event.getFlags() & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0);
         card.addView(play);
         Button close = new Button(this);

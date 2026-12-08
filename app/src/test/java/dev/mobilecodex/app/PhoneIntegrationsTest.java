@@ -20,16 +20,19 @@ import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.PowerManager;
+import android.widget.Button;
 import java.io.IOException;
 import java.util.List;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowContentResolver;
+import org.robolectric.util.ReflectionHelpers;
 import static org.junit.Assert.*;
 import static dev.mobilecodex.app.core.Json.obj;
 
@@ -172,6 +175,18 @@ public class PhoneIntegrationsTest {
         assertThrows(IOException.class, () -> SharedAudioActivity.sharedUri(context, share));
         share.setClipData(ClipData.newRawUri("different stream", TEXT));
         assertThrows(IOException.class, () -> SharedAudioActivity.sharedUri(context, share));
+    }
+
+    @Test @Config(sdk = 35)
+    public void sharedAudioPlayProtectsTouchesAndStaysAccessibleToPhoneControl() {
+        var controller = Robolectric.buildActivity(SharedAudioActivity.class).create();
+        try {
+            Button play = ReflectionHelpers.getField(controller.get(), "play");
+            assertTrue(play.getFilterTouchesWhenObscured());
+            assertFalse(play.isAccessibilityDataSensitive());
+        } finally {
+            controller.destroy();
+        }
     }
 
     @Test public void musicWithoutAnAppUsesTheAndroidMusicSelector() throws Exception {
