@@ -3153,6 +3153,18 @@ public final class Engine {
                     phoneStatusForTurn(connection, requestThreadId, p.optString("threadId"), p.optString("turnId")));
                 return;
             }
+            if (tool.equals(PhoneToolCatalog.WAIT_SCREEN)) {
+                String requestTurn = p.optString("turnId");
+                waitForPhoneScreen(args, () -> connection != null && connection == rpc && !connection.isClosed()
+                        && requestThreadId.equals(threadId) && !requestTurn.isBlank()
+                        && requestTurn.equals(runningTurns.get(requestThreadId)),
+                    () -> connection != null && !connection.isClosed(),
+                    (result, error) -> {
+                        try { connection.respond(id, error == null ? result : ToolCatalog.result(false, error.getMessage())); }
+                        catch (IOException ignored) {}
+                    });
+                return;
+            }
             if (tool.equals("mobile_delete")) {
                 String requestTurn = p.optString("turnId");
                 if (connection != rpc || requestTurn.isBlank() || !requestTurn.equals(runningTurns.get(requestThreadId)))
@@ -3184,6 +3196,84 @@ public final class Engine {
             }); } finally { toolRequestThread = previousToolThread; }
         } catch (Exception e) {
             if (connection != null) try { connection.respond(id, ToolCatalog.result(false, unwrap(e).getMessage())); } catch (IOException ignored) {}
+        }
+    }
+    private void waitForPhoneScreen(JSONObject args, BooleanSupplier inScope, BooleanSupplier connected, Reply reply) throws Exception {
+        for (Iterator<String> keys = args.keys(); keys.hasNext(); ) {
+            if (!Set.of("package", "text", "viewId", "timeoutMs").contains(keys.next()))
+                throw new IOException("Unknown Android screen wait argument.");
+        }
+        Object text = args.opt("text"), viewId = args.opt("viewId");
+        Object timeout = args.has("timeoutMs") ? args.opt("timeoutMs") : 10_000;
+        if (!(args.opt("package") instanceof String target) || target.isBlank()
+                || (text != null && (!(text instanceof String label) || label.isEmpty()))
+                || (viewId != null && (!(viewId instanceof String view) || view.isEmpty()))
+                || !(timeout instanceof Number limit) || limit.doubleValue() != limit.intValue()
+                || limit.intValue() < 1 || limit.intValue() > 30_000)
+            throw new IOException("Expected an Android package, optional text or viewId and a timeoutMs of 1–30000.");
+        int waitMs = limit.intValue();
+        JSONObject probe = obj("waitForPackage", target, "waitForText", args.optString("text"),
+            "waitForViewId", args.optString("viewId"), "screenshot", false);
+        new PhoneScreenWait(probe, inScope, connected, PhoneUseService.cliConsent(), waitMs, reply).start(waitMs);
+    }
+    private final class PhoneScreenWait {
+        private final JSONObject arguments;
+        private final BooleanSupplier inScope, connected;
+        private final PhoneUseService.CliConsent consent;
+        private final Reply reply;
+        private final long deadline;
+        private ScheduledFuture<?> timeout, retry;
+        private CompletableFuture<JSONObject> probe;
+        private boolean finished;
+
+        PhoneScreenWait(JSONObject arguments, BooleanSupplier inScope, BooleanSupplier connected,
+                        PhoneUseService.CliConsent consent, int waitMs, Reply reply) {
+            this.arguments = arguments;
+            this.inScope = inScope;
+            this.connected = connected;
+            this.consent = consent;
+            this.reply = reply;
+            deadline = SystemClock.elapsedRealtime() + waitMs;
+        }
+        void start(int waitMs) {
+            timeout = schedule(() -> finish(null, timedOut()), waitMs);
+            poll();
+        }
+        private ScheduledFuture<?> schedule(Runnable task, long delayMs) {
+            return approvalTimer.schedule(() -> { if (!io.isShutdown()) io.execute(task); }, delayMs, TimeUnit.MILLISECONDS);
+        }
+        private void poll() {
+            if (finished) return;
+            try {
+                check();
+                probe = consent.probeScreen(arguments, deadline, connected);
+                probe.whenCompleteAsync(this::observed, io);
+            } catch (Exception error) { finish(null, error); }
+        }
+        private void observed(JSONObject result, Throwable error) {
+            if (finished) return;
+            try {
+                check();
+                if (error != null) { finish(null, unwrap(error)); return; }
+                String content = result.getJSONArray("contentItems").getJSONObject(0).getString("text");
+                if (parse(content).optString("status").equals("waiting")) retry = schedule(this::poll, 200);
+                else finish(result, null);
+            } catch (Exception failure) { finish(null, failure); }
+        }
+        private void check() throws IOException {
+            if (SystemClock.elapsedRealtime() >= deadline) throw timedOut();
+            if (!inScope.getAsBoolean()) throw new IOException("The Android screen wait no longer belongs to the active turn.");
+            if (externalPhoneAction != null) throw new IOException(context.getString(R.string.phone_external_in_progress));
+            consent.check();
+        }
+        private IOException timedOut() { return new IOException("Waiting for the requested Android screen timed out."); }
+        private void finish(JSONObject result, Throwable error) {
+            if (finished) return;
+            finished = true;
+            if (timeout != null) timeout.cancel(false);
+            if (retry != null) retry.cancel(false);
+            if (probe != null) probe.cancel(false);
+            reply.complete(result, error);
         }
     }
     private JSONObject executePhoneTool(String tool, JSONObject args) throws Exception {
@@ -3836,6 +3926,13 @@ public final class Engine {
                 approvalTimer.schedule(()->{if(child.isAlive())child.destroy();},60,TimeUnit.SECONDS);
                 return null;
             });return;
+        }
+        if (tool.equals(PhoneToolCatalog.WAIT_SCREEN)) {
+            withWorkspace(key, () -> { documents.requireWorkspaceAvailable(); return null; });
+            String runId = lease.optString("runId");
+            BooleanSupplier running = () -> roomLeases.get(runId) == lease;
+            waitForPhoneScreen(args, running, running, reply);
+            return;
         }
         JSONObject result=withWorkspace(key,()->{
             documents.requireWorkspaceAvailable();

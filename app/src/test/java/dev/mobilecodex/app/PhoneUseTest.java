@@ -140,6 +140,31 @@ public class PhoneUseTest {
             root.recycle();
         }
     }
+    @Test public void screenWaitMatchesTextAndViewIdOnOneVisibleNonPasswordNode() throws Exception {
+        AccessibilityNodeInfo root = itemOnScreen("", new Rect(0, 0, 400, 800));
+        AccessibilityNodeInfo label = itemOnScreen("Ready", new Rect(0, 20, 140, 40));
+        AccessibilityNodeInfo row = itemOnScreen("Loading", new Rect(0, 50, 140, 70));
+        AccessibilityNodeInfo password = itemOnScreen("Ready", new Rect(0, 80, 140, 100));
+        row.setViewIdResourceName("test.app:id/target");
+        password.setViewIdResourceName("test.app:id/target");
+        password.setPassword(true);
+        Shadows.shadowOf(root).addChild(label);
+        Shadows.shadowOf(root).addChild(row);
+        Shadows.shadowOf(root).addChild(password);
+        try (PhoneScreen screen = new PhoneScreen(root, 7, 400, 800)) {
+            assertTrue(screen.hasVisibleNode("Ready", ""));
+            assertTrue(screen.hasVisibleNode("", "test.app:id/target"));
+            assertFalse(screen.hasVisibleNode("Ready", "test.app:id/target"));
+            assertFalse(screen.hasVisibleNode("[password]", "test.app:id/target"));
+            assertFalse(screen.hasVisibleNode("Ready", "null"));
+            assertTrue(screen.hasVisibleNode("Loading", "test.app:id/target"));
+        } finally {
+            password.recycle();
+            row.recycle();
+            label.recycle();
+            root.recycle();
+        }
+    }
     private static AccessibilityNodeInfo itemOnScreen(String text, Rect bounds) {
         AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain(new android.view.View(RuntimeEnvironment.getApplication()));
         node.setPackageName("test.app");

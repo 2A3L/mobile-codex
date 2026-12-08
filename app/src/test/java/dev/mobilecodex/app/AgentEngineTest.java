@@ -88,6 +88,7 @@ public class AgentEngineTest {
         JSONArray tools=(JSONArray)m.invoke(engine,"read",true);
         Set<String> names=new HashSet<>();for(int i=0;i<tools.length();i++)names.add(tools.getJSONObject(i).getString("name"));
         assertTrue(names.contains("mobile_read"));assertTrue(names.contains("mobile_phone_screen"));assertFalse(names.contains("mobile_create"));assertFalse(names.contains("mobile_exec"));assertFalse(names.contains("mobile_phone_action"));
+        assertTrue(names.contains("mobile_phone_wait_screen"));
     }
     @Test public void agentApprovalWithoutTheAnsweringRunIsRefused()throws Exception{
         assertFalse(host("approve",obj("runId","stale","memberId","claude","title","mobile_create","detail","{}")).getBoolean("allow"));

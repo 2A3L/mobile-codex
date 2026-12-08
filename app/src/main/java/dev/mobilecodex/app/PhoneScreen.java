@@ -82,6 +82,16 @@ final class PhoneScreen implements AutoCloseable {
             windowId != currentWindow || !packageName.equals(currentPackage) || width != currentWidth || height != currentHeight)
             throw new IOException(t("화면이 바뀌었거나 오래된 좌표입니다. mobile_phone_screen으로 다시 확인해 주세요."));
     }
+    boolean hasVisibleNode(String text, String viewId) {
+        if (text.isEmpty() && viewId.isEmpty()) return true;
+        JSONArray visible = data.optJSONArray("nodes");
+        for (int i = 0; i < visible.length(); i++) {
+            JSONObject node = visible.optJSONObject(i);
+            if (!node.optBoolean("password") && (text.isEmpty() || text.equals(node.opt("text")))
+                    && (viewId.isEmpty() || viewId.equals(node.opt("viewId")))) return true;
+        }
+        return false;
+    }
     AccessibilityNodeInfo node(String id) throws IOException {
         AccessibilityNodeInfo node = nodes.get(id);
         if (node == null || !node.refresh() || !node.isVisibleToUser() || !node.isEnabled()) throw new IOException(t("화면 요소가 더 이상 유효하지 않습니다. 화면을 다시 읽어 주세요."));

@@ -302,6 +302,9 @@ public final class PhoneUseService extends AccessibilityService {
         JSONObject execute(String tool, JSONObject args, long deadline, BooleanSupplier connected) throws Exception {
             return service.execute(tool, args, ticket, deadline, connected);
         }
+        CompletableFuture<JSONObject> probeScreen(JSONObject args, long deadline, BooleanSupplier connected) {
+            return service.postTool("mobile_phone_screen", args, ticket, deadline, connected);
+        }
     }
 
     static CliConsent cliConsent() throws IOException {
@@ -334,11 +337,19 @@ public final class PhoneUseService extends AccessibilityService {
     }
 
     private JSONObject execute(String tool, JSONObject args, long ticket, long deadline, BooleanSupplier connected) throws Exception {
+        CompletableFuture<JSONObject> future = postTool(tool, args, ticket, deadline, connected);
+        try { return future.get(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS); }
+        catch (TimeoutException e) { throw new IOException(t("휴대폰 응답 시간이 초과되었습니다. 실행 여부를 화면에서 확인해 주세요."), e); }
+        finally { future.cancel(false); }
+    }
+    private CompletableFuture<JSONObject> postTool(String tool, JSONObject args, long ticket, long deadline, BooleanSupplier connected) {
         CompletableFuture<JSONObject> future = new CompletableFuture<>();
         pending.add(future);
+        future.whenComplete((value, error) -> pending.remove(future));
         main.post(() -> {
             try {
-                if (future.isDone() || SystemClock.elapsedRealtime() >= deadline) return;
+                if (future.isDone()) return;
+                if (SystemClock.elapsedRealtime() >= deadline) throw new IOException("The Android command timed out.");
                 if (!connected.getAsBoolean()) throw new IOException("The Codex connection ended before the Android command ran.");
                 new CliConsent(this, ticket).check();
                 if (assistantResult != null &&
@@ -346,7 +357,7 @@ public final class PhoneUseService extends AccessibilityService {
                     assistantResult.hideWhileActing();
                 switch (tool) {
                     case "mobile_phone_apps" -> success(future, ticket, apps());
-                    case "mobile_phone_screen" -> observe(args, ticket, future);
+                    case "mobile_phone_screen" -> observe(args, ticket, deadline, connected, future);
                     case "mobile_phone_action" -> act(args, ticket, future);
                     case "mobile_phone_now_playing" -> success(future, ticket, nowPlaying(this, args));
                     case "mobile_phone_play_audio" -> {
@@ -379,9 +390,7 @@ public final class PhoneUseService extends AccessibilityService {
                 }
             } catch (Exception e) { future.completeExceptionally(e); }
         });
-        try { return future.get(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS); }
-        catch (TimeoutException e) { throw new IOException(t("휴대폰 응답 시간이 초과되었습니다. 실행 여부를 화면에서 확인해 주세요."), e); }
-        finally { future.cancel(false); pending.remove(future); }
+        return future;
     }
     private void success(CompletableFuture<JSONObject> future, long ticket, JSONObject value) {
         try { gate.check(ticket); future.complete(ToolCatalog.result(true, value.toString())); }
@@ -395,14 +404,16 @@ public final class PhoneUseService extends AccessibilityService {
         }
         return obj("apps", apps);
     }
-    private void observe(JSONObject args, long ticket, CompletableFuture<JSONObject> future) throws Exception {
+    private void observe(JSONObject args, long ticket, long deadline, BooleanSupplier connected,
+                         CompletableFuture<JSONObject> future) throws Exception {
         requireAutomationView();
         String waitForPackage = args.optString("waitForPackage");
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
-            invalidate();
-            if (waitForPackage.isEmpty())
+            if (waitForPackage.isEmpty()) {
+                invalidate();
                 throw new IOException(t("활성 화면을 읽을 수 없습니다. 앱을 열고 다시 시도해 주세요."));
+            }
             success(future, ticket, obj("status", "waiting"));
             return;
         }
@@ -411,11 +422,22 @@ public final class PhoneUseService extends AccessibilityService {
                 success(future, ticket, obj("status", "waiting"));
                 return;
             }
-            invalidate();
             requireDefaultDisplay(root);
             DisplayMetrics metrics = metrics();
-            screen = new PhoneScreen(root, revision, metrics.widthPixels, metrics.heightPixels);
-            if (Build.VERSION.SDK_INT >= 33) focusedTextInput = FocusedTextInput.capture(this, root);
+            PhoneScreen candidate = new PhoneScreen(root, revision + 1, metrics.widthPixels, metrics.heightPixels);
+            try {
+                if (!candidate.hasVisibleNode(args.optString("waitForText"), args.optString("waitForViewId"))) {
+                    success(future, ticket, obj("status", "waiting"));
+                    return;
+                }
+                if (future.isDone()) return;
+                if (SystemClock.elapsedRealtime() >= deadline) throw new IOException("The Android command timed out.");
+                if (!connected.getAsBoolean()) throw new IOException("The Codex connection ended before the Android command ran.");
+                new CliConsent(this, ticket).check();
+                invalidate();
+                screen = candidate;
+                if (Build.VERSION.SDK_INT >= 33) focusedTextInput = FocusedTextInput.capture(this, root);
+            } finally { if (screen != candidate) candidate.close(); }
         }
         finally { root.recycle(); }
         PhoneScreen captured = screen;

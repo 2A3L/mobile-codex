@@ -17,6 +17,7 @@ Codex operates apps through Android AccessibilityService and uses Android intent
 | `mobile_phone_status` | Connection, current consent and screenshot capability; can explain setup while disarmed |
 | `mobile_phone_apps` | Launchable app labels and package names, using launcher-intent package visibility |
 | `mobile_phone_screen` | Current app/window, visible node labels and ids, bounds, physical pixel size, snapshot id; optional JPEG screenshot on Android 11+ |
+| `mobile_phone_wait_screen` | Wait for an exact foreground package and optional control, then return a fresh screen tree and snapshot ID |
 | `mobile_phone_action` | Tap/long press by node or coordinates; replace node text; type or invoke an action in the focused editor; scroll or swipe; back/home/recents/notifications/quick settings; open an app by package |
 | `mobile_phone_compose_email` | Bring up a prefilled draft in an installed email app for review and sending |
 | `mobile_phone_play_audio` | Play an audio file from a folder selected by the user and check playback progress |
@@ -40,6 +41,8 @@ For ambient recognition, grant Android microphone permission and keep the chat v
 Actions return whether Android accepted the operation. They do not claim the requested task succeeded. The agent is instructed to inspect the resulting screen and verify the outcome. These tools coexist with the existing file tools, plugins, skills, MCP and shell runtime.
 
 For a tap on a visible label inside a clickable row, Mobile Codex can use the row from the same observation after checking that the label, parent chain and bounds still match. Take a fresh observation if the row changed before the tap.
+
+Use `mobile_phone_wait_screen` after opening an app or starting a transition whose destination is known. Supply the exact `package` and optionally `text`, `viewId`, or both for the same visible control. The default wait is 10 seconds and the maximum is 30. The result is a screen tree without a screenshot. A timeout, revoked phone control or ended turn produces an error.
 
 When Codex requests `mobile_delete` in a direct conversation, the app asks for approval. For a folder, it compares the names, identities and available metadata of its descendants again after approval. Detected changes require a fresh confirmation. Recursive review is limited to 10,000 entries, including the selected folder. For folders selected through Android's picker, the app needs a complete listing and the provider performs the final deletion.
 
