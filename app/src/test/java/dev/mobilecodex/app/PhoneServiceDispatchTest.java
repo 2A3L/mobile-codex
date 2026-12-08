@@ -36,12 +36,23 @@ public class PhoneServiceDispatchTest {
     }
     @After public void after() { service.onDestroy(); worker.shutdownNow(); Shadows.shadowOf(Looper.getMainLooper()).idle(); }
     private Future<JSONObject> home() { return worker.submit(() -> PhoneUseService.execute(service, "mobile_phone_action", obj("action", "home"))); }
-    @Test public void globalActionActuallyDispatchesToAndroid() throws Exception {
-        Future<JSONObject> result = home();
+    private JSONObject finish(Future<JSONObject> result) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         while (!result.isDone() && System.nanoTime() < deadline) { Shadows.shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(2); }
-        assertTrue(result.get(1, TimeUnit.SECONDS).getBoolean("success"));
+        return result.get(1, TimeUnit.SECONDS);
+    }
+    @Test public void globalActionActuallyDispatchesToAndroid() throws Exception {
+        assertTrue(finish(home()).getBoolean("success"));
         assertEquals(java.util.List.of(AccessibilityService.GLOBAL_ACTION_HOME), Shadows.shadowOf(service).getGlobalActionsPerformed());
+    }
+    @Test public void aScopedWaitDuringAWindowTransitionReturnsOnlyAWaitingStatus() throws Exception {
+        assertNull(service.getRootInActiveWindow());
+        JSONObject reply = finish(worker.submit(() -> PhoneUseService.execute(service, "mobile_phone_screen",
+            obj("waitForPackage", "test.target", "screenshot", false))));
+        assertTrue(reply.getBoolean("success"));
+        assertEquals("{\"status\":\"waiting\"}", reply.getJSONArray("contentItems").getJSONObject(0).getString("text"));
+        Future<JSONObject> plain = worker.submit(() -> PhoneUseService.execute(service, "mobile_phone_screen", obj("screenshot", false)));
+        assertThrows(ExecutionException.class, () -> finish(plain));
     }
     @Test public void stopBeforeMainQueueDispatchCancelsWorkEvenAfterReenable() throws Exception {
         Future<JSONObject> result = home();

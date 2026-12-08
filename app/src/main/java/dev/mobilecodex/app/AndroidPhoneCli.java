@@ -63,7 +63,8 @@ final class AndroidPhoneCli implements Closeable {
     JSONObject connection(String session) {
         return obj("argv", new JSONArray().put("python3").put(script.getAbsolutePath())
                 .put("--socket").put(socketName).put("--session").put(session),
-            "usage", "Append status, apps, screen, action or now-playing, then an optional JSON object matching that phone tool's arguments. "
+            "usage", "Append status, apps, screen, wait-screen, action or now-playing, then a JSON object if needed. "
+                + "wait-screen requires package and accepts exact viewId or text and timeoutMs. It returns a fresh screen tree without a screenshot. "
                 + "screen excludes screenshots unless requested. For a requested editor action use action with action=editor_action, "
                 + "the latest snapshotId and editorAction equal to focusedEditorAction on that screen. This connection is scoped to the current turn.");
     }
@@ -86,16 +87,21 @@ final class AndroidPhoneCli implements Closeable {
             JSONObject reply;
             try {
                 JSONObject request = readRequest(connection.getInputStream());
-                String tool = switch (request.getString("command")) {
+                String command = request.getString("command");
+                String tool = switch (command) {
                     case "status" -> "mobile_phone_status";
                     case "apps" -> "mobile_phone_apps";
-                    case "screen" -> "mobile_phone_screen";
+                    case "screen", "wait-screen" -> "mobile_phone_screen";
                     case "action" -> "mobile_phone_action";
                     case "now-playing" -> "mobile_phone_now_playing";
                     default -> throw new IOException("Unknown Android command.");
                 };
                 JSONObject arguments = request.getJSONObject("arguments");
-                if (tool.equals("mobile_phone_screen") && !arguments.has("screenshot"))
+                if (command.equals("wait-screen")) {
+                    if (arguments.length() != 1 || !(arguments.opt("package") instanceof String target) || target.isBlank())
+                        throw new IOException("Android screen wait requires an app package.");
+                    arguments = obj("waitForPackage", target, "screenshot", false);
+                } else if (command.equals("screen") && !arguments.has("screenshot"))
                     arguments.put("screenshot", false);
                 reply = obj("result", dispatch.call(request.getString("session"), tool, arguments, deadline));
             } catch (Exception error) {

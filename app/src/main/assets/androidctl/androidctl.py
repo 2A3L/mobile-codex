@@ -10,14 +10,14 @@ MAX_RESPONSE = 8 * 1024 * 1024
 TIMEOUT = 15
 
 
-def exchange(name, request):
+def exchange(name, request, timeout=TIMEOUT):
     wire = (json.dumps(request, allow_nan=False) + "\n").encode("utf-8")
     if len(wire) > MAX_REQUEST:
         raise ValueError("Request exceeds the Android control size limit.")
 
-    deadline = time.monotonic() + TIMEOUT
+    deadline = time.monotonic() + timeout
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(TIMEOUT)
+        connection.settimeout(timeout)
         connection.connect("\0" + name)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -69,9 +69,44 @@ def result_data(raw, command):
     return data, None
 
 
+def read_result(socket_name, session, command, arguments, timeout=TIMEOUT):
+    request = {"session": session, "command": command, "arguments": arguments}
+    raw = exchange(socket_name, request, timeout)
+    try:
+        return result_data(raw, command)
+    except (ValueError, TypeError, KeyError, IndexError, RecursionError) as error:
+        raise ValueError("Invalid response from Android control.") from error
+
+
+def wait_for_screen(socket_name, session, options):
+    package = options.get("package")
+    timeout_ms = options.get("timeoutMs", 10000)
+    match = {field: options[field] for field in ("viewId", "text") if field in options}
+    if (options.keys() - {"package", "viewId", "text", "timeoutMs"}
+            or not isinstance(package, str) or not package.strip()
+            or type(timeout_ms) is not int or not 1 <= timeout_ms <= 30000
+            or any(not isinstance(value, str) or not value for value in match.values())):
+        raise ValueError("Expected an app package, optional viewId or text, and a timeoutMs of 1–30000.")
+
+    deadline = time.monotonic() + timeout_ms / 1000
+    while (remaining := deadline - time.monotonic()) > 0:
+        data, error = read_result(socket_name, session, "wait-screen", {"package": package}, min(TIMEOUT, remaining))
+        if error is not None:
+            return None, error
+        if data.get("status") != "waiting":
+            if data.get("package") != package or not isinstance(data.get("nodes"), list) or not data.get("snapshotId"):
+                raise ValueError("Invalid screen response from Android control.")
+            if not match or any(isinstance(node, dict) and not node.get("password", False)
+                                and all(node.get(field) == value for field, value in match.items())
+                                for node in data["nodes"]):
+                return data, None
+        time.sleep(max(0, min(0.2, deadline - time.monotonic())))
+    return None, "Waiting for the requested Android screen timed out."
+
+
 class Arguments(argparse.ArgumentParser):
     def error(self, message):
-        super().error("Expected --socket NAME --session TOKEN {status,apps,screen,action,now-playing} [JSON_ARGUMENTS].")
+        super().error("Expected --socket NAME --session TOKEN {status,apps,screen,wait-screen,action,now-playing} [JSON_ARGUMENTS].")
 
 
 def main():
@@ -79,7 +114,7 @@ def main():
                        description="Operate Android during the current authorized Codex turn.")
     parser.add_argument("--socket", required=True)
     parser.add_argument("--session", required=True)
-    parser.add_argument("command", choices=("status", "apps", "screen", "action", "now-playing"))
+    parser.add_argument("command", choices=("status", "apps", "screen", "wait-screen", "action", "now-playing"))
     parser.add_argument("arguments", nargs="?", default="{}")
     args = parser.parse_args()
     if not args.socket or "\0" in args.socket or len(args.socket.encode("utf-8", "surrogateescape")) > 107:
@@ -97,11 +132,15 @@ def main():
     if args.command == "screen":
         arguments.setdefault("screenshot", False)
 
-    request = {"session": args.session, "command": args.command, "arguments": arguments}
     try:
-        raw = exchange(args.socket, request)
+        if args.command == "wait-screen":
+            data, error = wait_for_screen(args.socket, args.session, arguments)
+        else:
+            data, error = read_result(args.socket, args.session, args.command, arguments)
     except TimeoutError:
-        print("Android control timed out. Inspect the screen before retrying an action.", file=sys.stderr)
+        message = "Waiting for the requested Android screen timed out." if args.command == "wait-screen" else (
+            "Android control timed out. Inspect the screen before retrying an action.")
+        print(message, file=sys.stderr)
         return 1
     except OSError:
         print("Could not connect to Android control for this turn.", file=sys.stderr)
@@ -111,7 +150,6 @@ def main():
         return 1
 
     try:
-        data, error = result_data(raw, args.command)
         if error is None:
             encoded = json.dumps(data, allow_nan=False)
             if json.dumps(args.session)[1:-1] in encoded:

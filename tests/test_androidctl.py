@@ -18,6 +18,10 @@ def tool_reply(text, success=True, *extra_items):
 @unittest.skipUnless(sys.platform.startswith("linux"), "Abstract UNIX sockets require Linux")
 class AndroidControlClientTests(unittest.TestCase):
     def invoke(self, command, arguments, reply):
+        requests, code, output, error = self.invoke_sequence(command, arguments, [reply])
+        return requests[0], code, output, error
+
+    def invoke_sequence(self, command, arguments, replies):
         name = "androidctl-test-" + uuid.uuid4().hex
         invocation = [sys.executable, str(CLIENT), "--socket", name, "--session", SESSION, command]
         if arguments is not None:
@@ -27,23 +31,26 @@ class AndroidControlClientTests(unittest.TestCase):
             listener.listen(1)
             listener.settimeout(5)
             with subprocess.Popen(invocation, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as client:
+                requests = []
                 try:
-                    connection, _ = listener.accept()
-                    with connection, connection.makefile("rb") as stream:
-                        connection.settimeout(5)
-                        request = stream.readline()
-                        self.assertTrue(request.endswith(b"\n"))
-                        response = (json.dumps(reply) + "\n").encode() if isinstance(reply, dict) else reply
-                        try:
-                            connection.sendall(response)
-                        except BrokenPipeError:
-                            pass  # The client can reject an oversized response before the final write.
+                    for reply in replies:
+                        connection, _ = listener.accept()
+                        with connection, connection.makefile("rb") as stream:
+                            connection.settimeout(5)
+                            request = stream.readline()
+                            self.assertTrue(request.endswith(b"\n"))
+                            requests.append(json.loads(request))
+                            response = (json.dumps(reply) + "\n").encode() if isinstance(reply, dict) else reply
+                            try:
+                                connection.sendall(response)
+                            except BrokenPipeError:
+                                pass  # The client can reject an oversized response before the final write.
                     output, error = client.communicate(timeout=5)
                 finally:
                     if client.poll() is None:
                         client.kill()
             self.assertNotIn(SESSION, output + error)
-            return json.loads(request), client.returncode, output, error
+            return requests, client.returncode, output, error
 
     def test_screen_uses_tree_by_default_and_keeps_explicit_image(self):
         screen = {"snapshotId": "snapshot", "nodes": [{"text": "Opciones de navegación"}]}
@@ -76,6 +83,34 @@ class AndroidControlClientTests(unittest.TestCase):
         request, rc, output, error = self.invoke("action", json.dumps(arguments), tool_reply(json.dumps(outcome)))
         self.assertEqual(request, {"session": SESSION, "command": "action", "arguments": arguments})
         self.assertEqual((rc, json.loads(output), error), (0, outcome, ""))
+
+    def test_wait_screen_returns_the_first_fresh_snapshot_with_both_selectors_on_one_node(self):
+        target = {"package": "test.requested"}
+        selectors = {"viewId": "test.requested:id/output", "text": "Canción 山"}
+        split = {**target, "snapshotId": "old", "nodes": [
+            {"viewId": selectors["viewId"], "text": "Not ready"},
+            {"viewId": "test.requested:id/other", "text": selectors["text"]},
+            {**selectors, "password": True},
+        ]}
+        ready = {**target, "snapshotId": "fresh", "nodes": [{"id": "n14", **selectors}]}
+        replies = [tool_reply(json.dumps(value)) for value in ({"status": "waiting"}, split, ready)]
+        requests, rc, output, error = self.invoke_sequence("wait-screen", json.dumps({**target, **selectors}), replies)
+        self.assertEqual(requests, [{"session": SESSION, "command": "wait-screen", "arguments": target}] * 3)
+        self.assertEqual((rc, json.loads(output), error), (0, ready, ""))
+
+    def test_wait_screen_times_out_and_does_not_return_an_old_tree(self):
+        waiting = {"status": "waiting"}
+        _, rc, output, error = self.invoke("wait-screen", '{"package":"test.requested","timeoutMs":100}',
+                                           tool_reply(json.dumps(waiting)))
+        self.assertEqual((rc, output, json.loads(error)),
+                         (1, "", {"error": "Waiting for the requested Android screen timed out."}))
+
+    def test_wait_screen_stops_on_revocation_without_exposing_the_session(self):
+        waiting = tool_reply('{"status":"waiting"}')
+        requests, rc, output, error = self.invoke_sequence("wait-screen", '{"package":"test.requested"}',
+                                                          [waiting, {"error": "Control revoked for " + SESSION}])
+        self.assertEqual(len(requests), 2)
+        self.assertEqual((rc, output, json.loads(error)), (1, "", {"error": "Control revoked for [redacted]"}))
 
     def test_errors_are_nonzero_and_do_not_leak_the_session(self):
         for response in ({"error": "Denied " + SESSION}, tool_reply("Denied " + SESSION, False)):

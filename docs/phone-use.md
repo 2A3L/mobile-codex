@@ -39,6 +39,8 @@ On Android 13 and later, a terminal or custom editor can expose keyboard input e
 
 Read the screen again after typing. If the task calls for submitting or invoking an editor action, use `editor_action` with the fresh `snapshotId` and the exact `focusedEditorAction` as `editorAction`. A raw editor can report `enter`, which delivers one newline through the captured connection. A standard editor can report an action such as `search`, `next` or `done`. Check the result on screen after dispatch. This action is also available through `androidctl action`.
 
+For shell workflows, append `wait-screen` to the `androidctl` arguments returned by `mobile_phone_status`. Supply a JSON object with the exact app `package`. Add the exact `text` reported in the visible tree, a `viewId`, or both to wait for a control. Both values must match the same node when supplied together. The command returns a fresh screen tree and `snapshotId` for the next action. The default wait is 10 seconds, with `timeoutMs` supporting up to 30000. Timeout or revoked phone control returns a nonzero exit code so a dependent shell step can stop.
+
 ## Behavior and boundaries
 
 - UI changes invalidate observations. Node/coordinate actions require the most recent snapshot, correct app/window, screen size and a capture less than 30 seconds old. Nodes must still be enabled, visible, refreshable and in the same bounds. Each action consumes its observation; the next screen action needs another observation. A stale observation reports an error rather than guessing a target.

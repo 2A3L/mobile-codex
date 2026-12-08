@@ -375,11 +375,23 @@ public final class PhoneUseService extends AccessibilityService {
     }
     private void observe(JSONObject args, long ticket, CompletableFuture<JSONObject> future) throws Exception {
         requireAutomationView();
-        invalidate(); AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) throw new IOException(t("활성 화면을 읽을 수 없습니다. 앱을 열고 다시 시도해 주세요."));
-        DisplayMetrics metrics = metrics();
+        String waitForPackage = args.optString("waitForPackage");
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            invalidate();
+            if (waitForPackage.isEmpty())
+                throw new IOException(t("활성 화면을 읽을 수 없습니다. 앱을 열고 다시 시도해 주세요."));
+            success(future, ticket, obj("status", "waiting"));
+            return;
+        }
         try {
+            if (!waitForPackage.isEmpty() && !waitForPackage.equals(PhoneScreen.value(root.getPackageName()))) {
+                success(future, ticket, obj("status", "waiting"));
+                return;
+            }
+            invalidate();
             requireDefaultDisplay(root);
+            DisplayMetrics metrics = metrics();
             screen = new PhoneScreen(root, revision, metrics.widthPixels, metrics.heightPixels);
             if (Build.VERSION.SDK_INT >= 33) focusedTextInput = FocusedTextInput.capture(this, root);
         }
