@@ -251,6 +251,41 @@ public class AssistantEntryActivityTest {
     }
 
     @Test @Config(application = MobileCodexApp.class)
+    public void localStopKeepsItsSpaceUntilTheTurnEnds() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        List<String> turns = new ArrayList<>(), interrupts = new ArrayList<>();
+        configureVoiceFixture(app, turns);
+        engine.setTestTransport((method, params) -> switch (method) {
+            case "thread/start" -> obj("thread", obj("id", "assistant-thread"));
+            case "turn/start" -> recordAssistantTurn(params, turns);
+            case "turn/interrupt" -> { interrupts.add(params.getString("turnId")); yield obj(); }
+            default -> throw new AssertionError(method);
+        });
+
+        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
+        try {
+            beginListening(activity, engine).triggerOnResults(recognized("Open Settings"));
+            drain(engine);
+            TextView stop = ReflectionHelpers.getField(activity.get(), "stop");
+            assertTrue(stop.isShown());
+            stop.performClick();
+            assertTrue(stop.isShown());
+            assertFalse(stop.isEnabled());
+            stop.performClick();
+            drain(engine);
+            assertEquals(List.of("assistant-turn"), interrupts);
+            assertFalse(activity.get().isFinishing());
+            completeVoiceTurn(engine, "Done");
+            assertFalse(stop.isShown());
+            assertEquals("Done", ReflectionHelpers.<TextView>getField(activity.get(), "words").getText().toString());
+        } finally {
+            activity.pause().stop().destroy();
+            engine.io.shutdownNow();
+        }
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
     public void rejectedAccessibilityOverlayKeepsTheAssistantCardAndSendsOnlyOnce() throws Exception {
         MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
         Engine engine = app.engine();

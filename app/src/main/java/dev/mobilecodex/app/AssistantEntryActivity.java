@@ -235,20 +235,21 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             if (error != null) showLocalReply(requestId, errorText(error));
             else if (requestId.equals(localReplyRequest)) {
                 localConversation = Engine.AssistantConversation.from(value);
+                stop.setEnabled(true);
                 stop.setVisibility(View.VISIBLE);
             }
         }));
     }
 
     private void stopLocalTask() {
-        if (localReplyRequest.isEmpty() || !stop.isShown() || !canSpeakLocalReply() || isFinishing()) return;
+        if (localReplyRequest.isEmpty() || !stop.isShown() || !stop.isEnabled() || !canSpeakLocalReply() || isFinishing()) return;
         String requestId = localReplyRequest;
-        stop.setVisibility(View.GONE);
+        stop.setEnabled(false);
         status.setText(R.string.assistant_stopping);
         engine.stopAssistant(requestId, (value, error) -> runOnUiThread(() -> {
             if (isFinishing() || !requestId.equals(localReplyRequest) || (error == null && value.optBoolean("ok"))) return;
             status.setText(R.string.assistant_processing);
-            stop.setVisibility(View.VISIBLE);
+            stop.setEnabled(true);
             Toast.makeText(this, R.string.assistant_stop_failed, Toast.LENGTH_SHORT).show();
         }));
     }
