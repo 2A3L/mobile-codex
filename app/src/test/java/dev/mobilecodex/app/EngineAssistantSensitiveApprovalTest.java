@@ -206,6 +206,32 @@ public class EngineAssistantSensitiveApprovalTest {
         assertFalse(disposable.exists());
     }
 
+    @Test public void nativeApprovalRejectsADirectoryThatGainedAFileWhileDisplayed() throws Exception {
+        var folder = Files.createTempDirectory(new File(app.getFilesDir(), "workspace").toPath(), "approval-delete-");
+        var nested = folder.resolve("nested");
+        var original = nested.resolve("original.txt");
+        var added = nested.resolve("added.txt");
+        try {
+            Files.createDirectory(nested);
+            Utf8Files.write(original, "original");
+            tool(1, DELETE, obj("path", folder.getFileName().toString())).get(5, TimeUnit.SECONDS);
+            openPrompt();
+            var reviewedTime = Files.getLastModifiedTime(folder);
+            Utf8Files.write(added, "added during review");
+            assertEquals(reviewedTime, Files.getLastModifiedTime(folder));
+
+            assertTrue(findText(Texts.t("적용")).performClick());
+            assertFalse(reply(1).getBoolean("success"));
+            assertEquals("original", Utf8Files.read(original));
+            assertEquals("added during review", Utf8Files.read(added));
+        } finally {
+            Files.deleteIfExists(added);
+            Files.deleteIfExists(original);
+            Files.deleteIfExists(nested);
+            Files.deleteIfExists(folder);
+        }
+    }
+
     @Test public void activeCliLeaseCannotOperateTheNativeDeletionPrompt() throws Exception {
         var service = Robolectric.buildService(PhoneUseService.class).create();
         service.get().onServiceConnected();

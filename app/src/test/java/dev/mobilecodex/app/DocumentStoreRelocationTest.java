@@ -27,6 +27,7 @@ import org.robolectric.shadows.ShadowContentResolver;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
@@ -44,6 +45,25 @@ public class DocumentStoreRelocationTest {
     private static final Uri TREE = Uri.parse("content://" + AUTHORITY + "/tree/root");
     private DocumentStore store;
     private RelocatingProvider provider;
+
+    @Test public void providerWarningsPreventApprovalOfAPartialRecursiveDeletion() throws Exception {
+        JSONObject args = obj("path", "source");
+        var complete = store.prepare("mobile_delete", args);
+        Bundle loading = new Bundle();
+        loading.putBoolean(DocumentsContract.EXTRA_LOADING, true);
+        Bundle error = new Bundle();
+        error.putString(DocumentsContract.EXTRA_ERROR, "Fixture network error");
+        Bundle partial = new Bundle();
+        partial.putString(DocumentsContract.EXTRA_INFO, "Some fixture entries are unavailable");
+
+        for (Bundle warning : new Bundle[]{loading, error, partial}) {
+            provider.sourceListingExtras = warning;
+            assertEquals(1, store.list("source").getJSONArray("entries").length());
+            assertThrows(IOException.class, () -> store.prepare("mobile_delete", args));
+            assertThrows(IOException.class, () -> store.commit(complete));
+            assertTrue(provider.entries.containsKey("original-file"));
+        }
+    }
 
     /** Match Android's legacy-to-Bundle query bridge instead of invoking the obsolete provider overload. */
     @Implements(ContentResolver.class)
@@ -64,6 +84,7 @@ public class DocumentStoreRelocationTest {
         private static final String[] COLUMNS = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS};
         final Map<String, Entry> entries = new LinkedHashMap<>();
+        Bundle sourceListingExtras = Bundle.EMPTY;
         String lastDocumentId;
         private int relocationCount;
 
@@ -100,6 +121,7 @@ public class DocumentStoreRelocationTest {
             require(parentDocumentId);
             MatrixCursor cursor = new MatrixCursor(projection == null ? COLUMNS : projection);
             for (Entry entry : entries.values()) if (parentDocumentId.equals(entry.parent)) addRow(cursor, entry);
+            if ("source".equals(parentDocumentId)) cursor.setExtras(sourceListingExtras);
             return cursor;
         }
 

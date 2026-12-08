@@ -85,6 +85,30 @@ public class DocumentStoreGeneralSafetyTest {
         assertEquals("external", new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
     }
 
+    @Test public void recursiveDeletionRequiresFreshApprovalWhenADeepEntryAppears() throws Exception {
+        File folder = new File(fixture, "reviewed");
+        File nested = new File(folder, "deep");
+        assertTrue(nested.mkdirs());
+        var before = new File(nested, "before.bin").toPath();
+        var added = new File(nested, "new.bin").toPath();
+        byte[] original = {0x00, 0x31, (byte) 0xff};
+        byte[] late = {0x24, 0x00, 0x7f};
+        Files.write(before, original);
+        DocumentStore store = store();
+        JSONObject args = obj("path", path("reviewed"));
+        var approval = store.prepare("mobile_delete", args);
+        var folderTime = Files.getLastModifiedTime(folder.toPath());
+
+        Files.write(added, late);
+        assertEquals(folderTime, Files.getLastModifiedTime(folder.toPath()));
+        assertThrows(IOException.class, () -> store.commit(approval));
+        assertArrayEquals(original, Files.readAllBytes(before));
+        assertArrayEquals(late, Files.readAllBytes(added));
+
+        assertTrue(store.commit(store.prepare("mobile_delete", args)).getBoolean("ok"));
+        assertFalse(folder.exists());
+    }
+
     @Test public void smallWriteAndDeleteRecoveryRestoreOriginalBytes() throws Exception {
         File file = new File(fixture, "recover.txt"); Files.write(file.toPath(), "before".getBytes(StandardCharsets.UTF_8));
         DocumentStore store = store(); String item = path("recover.txt");

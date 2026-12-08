@@ -4,6 +4,7 @@ import static dev.mobilecodex.app.core.Texts.t;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.os.Environment;
@@ -15,6 +16,10 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.*;
 import dev.mobilecodex.app.core.ProjectRegistry;
 import dev.mobilecodex.app.core.WorkspacePath;
@@ -24,6 +29,7 @@ import static dev.mobilecodex.app.core.Json.*;
 public final class DocumentStore {
     public static final int TEXT_LIMIT = 1024 * 1024;
     private static final int BACKUP_LIMIT = 32 * 1024 * 1024;
+    private static final int TREE_MUTATION_LIMIT = 10_000;
     private final Context context;
     private Uri tree;
     private String label = "Codex";
@@ -355,12 +361,21 @@ public final class DocumentStore {
         requireTree();
         return query(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)));
     }
-    private List<Node> children(Node parent) throws IOException {
+    private List<Node> children(Node parent) throws IOException { return children(parent, false); }
+    private List<Node> children(Node parent, boolean requireComplete) throws IOException {
         if (!parent.directory()) throw new IOException(t("폴더가 아닙니다."));
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent.id);
         ArrayList<Node> result = new ArrayList<>();
         try (Cursor c = context.getContentResolver().query(children, COLUMNS, null, null, null)) {
             if (c == null) throw new IOException(t("폴더를 열 수 없습니다."));
+            if (requireComplete) {
+                Bundle extras = c.getExtras();
+                // Android providers can report an incomplete listing even when returning rows.
+                if (extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                    !extras.getString(DocumentsContract.EXTRA_ERROR, "").isEmpty() ||
+                    !extras.getString(DocumentsContract.EXTRA_INFO, "").isEmpty())
+                    throw new IOException(t("폴더를 열 수 없습니다."));
+            }
             while (c.moveToNext()) {
                 if (result.size() >= 5000) throw new IOException(t("한 폴더의 항목이 5,000개를 초과합니다. 더 작은 폴더를 선택해 주세요."));
                 result.add(new Node(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)),
@@ -533,7 +548,9 @@ public final class DocumentStore {
             if (args.getString("content").getBytes(StandardCharsets.UTF_8).length > TEXT_LIMIT)
                 throw new IOException(t("텍스트는 최대 1 MiB까지 저장할 수 있습니다."));
         }
+        Set<SafDeleteEntry> safDeletion = Set.of();
         if (operation.equals("mobile_delete")) {
+            safDeletion = inspectSafDeletion(n);
             if (!n.directory() && n.size <= BACKUP_LIMIT) before = bytes(n, BACKUP_LIMIT);
             preview += n.directory() ? t("\n\n폴더와 그 안의 파일을 삭제합니다. 폴더 전체의 복구 사본은 생성하지 않습니다.") :
                 before != null ? t("\n\n삭제 전에 앱 안에 복구용 사본을 보관합니다.") : t("\n\n이 큰 파일은 복구 사본 없이 삭제합니다.");
@@ -555,7 +572,7 @@ public final class DocumentStore {
             preview += "\n→ " + target;
         }
         return new Mutation(operation, parse(args.toString()), tree.toString(), n == null ? "" : n.id,
-            n == null ? 0 : n.modified, before, title, preview);
+            n == null ? 0 : n.modified, before, title, preview, Map.of(), safDeletion);
     }
     private String localScope() throws IOException { return "local:" + safeGeneralRoot().getPath(); }
     private boolean localExists(String path) throws IOException { return local(path).exists(); }
@@ -563,22 +580,59 @@ public final class DocumentStore {
         for (String segment : WorkspacePath.segments(path)) if (segment.equals(".git"))
             throw new IOException(t(".git 내부 파일은 파일 도구로 변경할 수 없습니다."));
     }
+    private record LocalDeleteEntry(boolean directory, boolean regular, long size, FileTime modified, Object fileKey) {}
+    private record SafDeleteEntry(String parent, String id, String name, String mime, long size, long modified) {}
+    private record PendingSafEntry(String parent, Node node) {}
+
+    private Set<SafDeleteEntry> inspectSafDeletion(Node root) throws IOException {
+        Set<SafDeleteEntry> result = new HashSet<>();
+        Set<String> directories = new HashSet<>();
+        ArrayDeque<PendingSafEntry> pending = new ArrayDeque<>();
+        pending.add(new PendingSafEntry("", root));
+        while (!pending.isEmpty()) {
+            PendingSafEntry entry = pending.remove();
+            Node node = entry.node();
+            if (result.size() >= TREE_MUTATION_LIMIT)
+                throw new IOException(t("한 번에 변경할 항목이 10,000개를 초과합니다."));
+            if (!result.add(new SafDeleteEntry(entry.parent(), node.id, node.name, node.mime, node.size, node.modified)))
+                throw new IOException(t("폴더를 열 수 없습니다."));
+            if (!node.directory()) continue;
+            if (!directories.add(node.id)) throw new IOException(t("폴더를 열 수 없습니다."));
+            List<Node> children = children(node, true);
+            if (result.size() + pending.size() + children.size() > TREE_MUTATION_LIMIT)
+                throw new IOException(t("한 번에 변경할 항목이 10,000개를 초과합니다."));
+            for (Node child : children) pending.add(new PendingSafEntry(node.id, child));
+        }
+        return result;
+    }
+
+    private static LocalDeleteEntry localDeleteEntry(Path path) throws IOException {
+        BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attrs.isSymbolicLink()) throw new IOException(t("심볼릭 링크는 삭제할 수 없습니다."));
+        return new LocalDeleteEntry(attrs.isDirectory(), attrs.isRegularFile(), attrs.size(), attrs.lastModifiedTime(), attrs.fileKey());
+    }
+
     /** Preflight recursive mutations so an ancestor cannot bypass .git or symlink protection. */
-    private void requireSafeLocalTreeMutation(File root) throws IOException {
+    private Map<Path, LocalDeleteEntry> inspectLocalTreeMutation(File root, boolean captureDeletion) throws IOException {
+        Map<Path, LocalDeleteEntry> deletion = captureDeletion ? new LinkedHashMap<>() : Map.of();
         ArrayDeque<File> pending = new ArrayDeque<>(); pending.add(root);
         int visited = 0;
         while (!pending.isEmpty()) {
             File value = pending.remove();
-            if (++visited > 10_000) throw new IOException(t("한 번에 변경할 항목이 10,000개를 초과합니다."));
+            if (++visited > TREE_MUTATION_LIMIT) throw new IOException(t("한 번에 변경할 항목이 10,000개를 초과합니다."));
             if (Files.isSymbolicLink(value.toPath()))
                 throw new IOException(t("심볼릭 링크가 포함된 폴더는 파일 도구로 변경할 수 없습니다."));
             if (value.getName().equals(".git"))
                 throw new IOException(t(".git 내부 파일은 파일 도구로 변경할 수 없습니다."));
+            if (captureDeletion) deletion.put(value.toPath(), localDeleteEntry(value.toPath()));
             if (!value.isDirectory()) continue;
             File[] children = value.listFiles();
             if (children == null) throw new IOException(t("폴더를 열 수 없습니다."));
+            if (visited + pending.size() + children.length > TREE_MUTATION_LIMIT)
+                throw new IOException(t("한 번에 변경할 항목이 10,000개를 초과합니다."));
             pending.addAll(Arrays.asList(children));
         }
+        return deletion;
     }
     private Mutation prepareLocal(String operation, JSONObject args) throws Exception {
         requireWorkspaceAvailable();
@@ -609,14 +663,15 @@ public final class DocumentStore {
             if (args.getString("content").getBytes(StandardCharsets.UTF_8).length > TEXT_LIMIT)
                 throw new IOException(t("텍스트는 최대 1 MiB까지 저장할 수 있습니다."));
         }
+        Map<Path, LocalDeleteEntry> localDeletion = Map.of();
         if (operation.equals("mobile_delete")) {
-            requireSafeLocalTreeMutation(value);
+            localDeletion = inspectLocalTreeMutation(value, true);
             if (value.isFile() && value.length() <= BACKUP_LIMIT) before = localBytes(value, BACKUP_LIMIT);
             preview += value.isDirectory() ? t("\n\n폴더와 그 안의 파일을 삭제합니다. 폴더 전체의 복구 사본은 생성하지 않습니다.") :
                 before != null ? t("\n\n삭제 전에 앱 안에 복구용 사본을 보관합니다.") : t("\n\n이 큰 파일은 복구 사본 없이 삭제합니다.");
         }
         if (operation.equals("mobile_rename")) {
-            requireSafeLocalTreeMutation(value);
+            inspectLocalTreeMutation(value, false);
             String name = args.getString("name"); WorkspacePath.checkName(name);
             String parent = WorkspacePath.parent(path), target = parent.isEmpty() ? name : parent + "/" + name;
             requireMutableLocalPath(target);
@@ -624,7 +679,7 @@ public final class DocumentStore {
             preview += "\n→ " + target;
         }
         if (operation.equals("mobile_move")) {
-            requireSafeLocalTreeMutation(value);
+            inspectLocalTreeMutation(value, false);
             String destination = args.getString("destination"); WorkspacePath.segments(destination);
             requireMutableLocalPath(destination);
             if (destination.equals(path) || destination.startsWith(path + "/")) throw new IOException(t("자기 안으로 이동할 수 없습니다."));
@@ -634,24 +689,28 @@ public final class DocumentStore {
             preview += "\n→ " + target;
         }
         return new Mutation(operation, parse(args.toString()), localScope(), value.getCanonicalPath(),
-            value.exists() ? value.lastModified() : 0, before, title, preview);
+            value.exists() ? value.lastModified() : 0, before, title, preview, localDeletion, Set.of());
     }
     private String excerpt(String s) { return s.length() <= 6000 ? s : s.substring(0, 6000) + t("\n… (미리보기 생략)"); }
+    private static void requireUnchanged(Mutation approved, Mutation current) throws IOException {
+        if (!current.documentId.equals(approved.documentId) || current.modified != approved.modified ||
+            (approved.before != null && !Arrays.equals(current.before, approved.before)) ||
+            !current.localDeletion.equals(approved.localDeletion) || !current.safDeletion.equals(approved.safDeletion))
+            throw new IOException(t("확인하는 동안 파일이 변경되었습니다. 다시 시도해 주세요."));
+    }
     public synchronized JSONObject commit(Mutation m) throws Exception {
         if (m.tree.startsWith("local:")) return commitLocal(m);
         requireTree();
         if (!tree.toString().equals(m.tree)) throw new IOException(t("작업 폴더가 변경되어 요청을 취소했습니다."));
         String path = m.args.getString("path");
         // Revalidate after the user has spent time reviewing the confirmation.
-        Mutation now = prepare(m.operation, m.args);
-        if (!now.documentId.equals(m.documentId) || now.modified != m.modified ||
-            (m.before != null && !Arrays.equals(now.before, m.before)))
-            throw new IOException(t("확인하는 동안 파일이 변경되었습니다. 다시 시도해 주세요."));
-        Node parent = resolve(WorkspacePath.parent(path));
+        requireUnchanged(m, prepare(m.operation, m.args));
+        Uri deletion = m.operation.equals("mobile_delete") ? DocumentsContract.buildDocumentUriUsingTree(tree, m.documentId) : null;
         String recoveryId = "";
-        if (m.before != null) recoveryId = backup(m, resolve(path).mime);
+        if (m.before != null) recoveryId = backup(m, deletion == null ? resolve(path).mime : query(deletion).mime);
         switch (m.operation) {
             case "mobile_create", "mobile_mkdir" -> {
+                Node parent = resolve(WorkspacePath.parent(path));
                 String mime = m.operation.equals("mobile_mkdir") ? Document.MIME_TYPE_DIR : "text/plain";
                 Uri created = DocumentsContract.createDocument(context.getContentResolver(), parent.uri, mime, WorkspacePath.name(path));
                 if (created == null) throw new IOException(t("생성하지 못했습니다."));
@@ -660,7 +719,7 @@ public final class DocumentStore {
             }
             case "mobile_write" -> write(resolve(path).uri, m.args.getString("content").getBytes(StandardCharsets.UTF_8));
             case "mobile_delete" -> {
-                if (!DocumentsContract.deleteDocument(context.getContentResolver(), resolve(path).uri)) throw new IOException(t("삭제하지 못했습니다."));
+                if (!DocumentsContract.deleteDocument(context.getContentResolver(), deletion)) throw new IOException(t("삭제하지 못했습니다."));
             }
             case "mobile_rename" -> {
                 Uri renamed = DocumentsContract.renameDocument(context.getContentResolver(), resolve(path).uri, m.args.getString("name"));
@@ -670,6 +729,7 @@ public final class DocumentStore {
                 path = parentPath.isEmpty() ? name : parentPath + "/" + name;
             }
             case "mobile_move" -> {
+                Node parent = resolve(WorkspacePath.parent(path));
                 String destination = m.args.getString("destination");
                 Uri moved = DocumentsContract.moveDocument(context.getContentResolver(), resolve(path).uri, parent.uri, resolve(destination).uri);
                 if (moved == null) throw new IOException(t("이동하지 못했습니다."));
@@ -690,10 +750,7 @@ public final class DocumentStore {
     private JSONObject commitLocal(Mutation m) throws Exception {
         requireWorkspaceAvailable();
         if (!generalSelected() || !localScope().equals(m.tree)) throw new IOException(t("작업 폴더가 변경되어 요청을 취소했습니다."));
-        Mutation now = prepareLocal(m.operation, m.args);
-        if (!now.documentId.equals(m.documentId) || now.modified != m.modified ||
-                (m.before != null && !Arrays.equals(now.before, m.before)))
-            throw new IOException(t("확인하는 동안 파일이 변경되었습니다. 다시 시도해 주세요."));
+        requireUnchanged(m, prepareLocal(m.operation, m.args));
         String path = m.args.getString("path"); File value = local(path); String recoveryId = "";
         if (m.before != null) recoveryId = backup(m, value.exists() && value.isDirectory() ? Document.MIME_TYPE_DIR :
             Optional.ofNullable(Files.probeContentType(value.toPath())).orElse("application/octet-stream"));
@@ -704,7 +761,7 @@ public final class DocumentStore {
             }
             case "mobile_mkdir" -> Files.createDirectory(value.toPath());
             case "mobile_write" -> Files.write(value.toPath(), m.args.getString("content").getBytes(StandardCharsets.UTF_8));
-            case "mobile_delete" -> deleteLocal(value);
+            case "mobile_delete" -> deleteLocal(m.localDeletion);
             case "mobile_rename" -> {
                 File target = local(WorkspacePath.parent(path).isEmpty() ? m.args.getString("name") :
                     WorkspacePath.parent(path) + "/" + m.args.getString("name"));
@@ -730,14 +787,19 @@ public final class DocumentStore {
         }
         return obj("ok", true, "operation", m.operation, "path", path, "recoveryId", recoveryId);
     }
-    private void deleteLocal(File value) throws IOException {
-        if (Files.isSymbolicLink(value.toPath())) throw new IOException(t("심볼릭 링크는 삭제할 수 없습니다."));
-        if (value.isDirectory()) {
-            File[] children = value.listFiles();
-            if (children == null) throw new IOException(t("폴더를 열 수 없습니다."));
-            for (File child : children) deleteLocal(child);
+    private void deleteLocal(Map<Path, LocalDeleteEntry> approved) throws IOException {
+        // Delete only reviewed entries, children before parents. A late arrival keeps its directory nonempty.
+        List<Path> paths = new ArrayList<>(approved.keySet());
+        Collections.reverse(paths);
+        for (Path path : paths) {
+            if (!path.toFile().getCanonicalFile().toPath().equals(path))
+                throw new IOException(t("확인하는 동안 파일이 변경되었습니다. 다시 시도해 주세요."));
+            LocalDeleteEntry expected = approved.get(path), current = localDeleteEntry(path);
+            boolean same = expected.directory() ? current.directory() && Objects.equals(current.fileKey(), expected.fileKey())
+                : expected.equals(current);
+            if (!same) throw new IOException(t("확인하는 동안 파일이 변경되었습니다. 다시 시도해 주세요."));
+            Files.delete(path);
         }
-        Files.delete(value.toPath());
     }
     private void write(Uri uri, byte[] data) throws IOException {
         try (OutputStream out = context.getContentResolver().openOutputStream(uri, "wt")) {
@@ -816,9 +878,13 @@ public final class DocumentStore {
         public final JSONObject args;
         public final long modified;
         public final byte[] before;
-        Mutation(String operation, JSONObject args, String tree, String documentId, long modified, byte[] before, String title, String preview) {
+        private final Map<Path, LocalDeleteEntry> localDeletion;
+        private final Set<SafDeleteEntry> safDeletion;
+        private Mutation(String operation, JSONObject args, String tree, String documentId, long modified, byte[] before,
+                        String title, String preview, Map<Path, LocalDeleteEntry> localDeletion, Set<SafDeleteEntry> safDeletion) {
             this.operation = operation; this.args = args; this.tree = tree; this.documentId = documentId;
             this.modified = modified; this.before = before; this.title = title; this.preview = preview;
+            this.localDeletion = localDeletion; this.safDeletion = safDeletion;
         }
     }
     private static final class Node {
