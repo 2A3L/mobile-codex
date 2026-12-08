@@ -50,7 +50,7 @@ public final class AudioPlaybackService extends Service {
 
     @FunctionalInterface interface StartPermission { void check() throws Exception; }
     private record Request(String id, Intent source, String title, PhoneUseService.CliConsent consent,
-                           CompletableFuture<JSONObject> result, StartPermission permission) { }
+                           boolean externalFallback, CompletableFuture<JSONObject> result, StartPermission permission) { }
     private static Request pending;
     private static AudioPlaybackService running;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -68,12 +68,12 @@ public final class AudioPlaybackService extends Service {
     private Runnable verify;
     private boolean started;
 
-    static boolean request(PhoneUseService.CliConsent consent, Intent source, String title, CompletableFuture<JSONObject> result,
-                           StartPermission permission) throws Exception {
+    static boolean request(Context context, PhoneUseService.CliConsent consent, Intent source, String title,
+                           boolean externalFallback, CompletableFuture<JSONObject> result, StartPermission permission) throws Exception {
         permission.check();
-        Context context = consent.service();
         Request request = new Request(UUID.randomUUID().toString(), source,
-            title.isBlank() ? context.getString(R.string.phone_audio_playback_title) : title, consent, result, permission);
+            title.isBlank() ? context.getString(R.string.phone_audio_playback_title) : title, consent,
+            externalFallback, result, permission);
         Request previous = pending;
         pending = request;
         try {
@@ -93,18 +93,20 @@ public final class AudioPlaybackService extends Service {
     }
 
     static void stopForControl(PhoneUseService owner) {
-        if (pending != null && pending.consent().service() == owner && revoked(pending)) {
+        if (pending != null && revokedBy(pending, owner)) {
             Request request = pending;
             pending = null;
             request.result().completeExceptionally(new IOException(owner.getString(R.string.phone_audio_start_cancelled)));
         }
         AudioPlaybackService service = running;
-        if (service != null && service.current != null && service.current.consent().service() == owner && revoked(service.current))
+        if (service != null && service.current != null && revokedBy(service.current, owner))
             service.finish(service.current, service.stopped(), service.startId);
     }
 
-    private static boolean revoked(Request request) {
-        try { request.consent().check(); return false; }
+    private static boolean revokedBy(Request request, PhoneUseService owner) {
+        var consent = request.consent();
+        if (consent == null || consent.service() != owner) return false;
+        try { consent.check(); return false; }
         catch (IOException | IllegalStateException revoked) { return true; }
     }
 
@@ -192,7 +194,15 @@ public final class AudioPlaybackService extends Service {
 
     private void openSource(Request request, CancellationSignal signal) {
         try {
-            AssetFileDescriptor source = getContentResolver().openAssetFileDescriptor(request.source().getData(), "r", signal);
+            Uri uri = request.source().getData();
+            signal.throwIfCanceled();
+            if (!request.externalFallback()) {
+                PhoneIntegrations.requireAudioGrant(this, uri);
+                PhoneIntegrations.requireAudioType(this, uri);
+                signal.throwIfCanceled();
+                PhoneIntegrations.requireAudioGrant(this, uri);
+            }
+            AssetFileDescriptor source = getContentResolver().openAssetFileDescriptor(uri, "r", signal);
             main.post(() -> prepare(request, source));
         } catch (IOException | RuntimeException failure) {
             main.post(() -> failMedia(request));
@@ -211,7 +221,8 @@ public final class AudioPlaybackService extends Service {
             player.setDataSource(source);
             player.setOnPreparedListener(ready -> begin(request));
             player.setOnErrorListener((media, what, extra) -> {
-                if (!started && (what == MediaPlayer.MEDIA_ERROR_UNSUPPORTED || extra == MediaPlayer.MEDIA_ERROR_UNSUPPORTED))
+                if (request.externalFallback() && !started
+                    && (what == MediaPlayer.MEDIA_ERROR_UNSUPPORTED || extra == MediaPlayer.MEDIA_ERROR_UNSUPPORTED))
                     fallback(request);
                 else failMedia(request);
                 return true;
@@ -241,7 +252,8 @@ public final class AudioPlaybackService extends Service {
                 .setOnAudioFocusChangeListener(change -> { if (change < 0) finish(request, stopped(), startId); }, main).build();
             if (getSystemService(AudioManager.class).requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
                 throw new IOException(getString(R.string.phone_audio_playback_error));
-            synchronized (request.consent().service()) {
+            Object startLock = request.consent() == null ? this : request.consent().service();
+            synchronized (startLock) {
                 checkStart(request);
                 player.start();
                 started = true;

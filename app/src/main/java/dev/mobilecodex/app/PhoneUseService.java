@@ -310,6 +310,11 @@ public final class PhoneUseService extends AccessibilityService {
         return new CliConsent(service, service.gate.ticket());
     }
 
+    static CliConsent activeConsent() {
+        try { return cliConsent(); }
+        catch (IOException | IllegalStateException disabled) { return null; }
+    }
+
     private static JSONObject nowPlaying(Context context, JSONObject args) throws IOException {
         Object packageName = args.opt("package");
         if (packageName != null && !(packageName instanceof String))
@@ -355,7 +360,7 @@ public final class PhoneUseService extends AccessibilityService {
                             if (future.isDone() || !connected.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline)
                                 throw new IOException(getString(R.string.phone_audio_start_cancelled));
                         };
-                        if (!AudioPlaybackService.request(consent, intent, args.optString("title"), future, permission)) {
+                        if (!AudioPlaybackService.request(this, consent, intent, args.optString("title"), true, future, permission)) {
                             permission.check();
                             success(future, ticket, PhoneIntegrations.openExternalAudioPlayer(this, intent));
                         }

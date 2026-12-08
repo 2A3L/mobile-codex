@@ -79,6 +79,15 @@
             android:excludeFromRecents="true" android:taskAffinity="" android:enableOnBackInvokedCallback="true" tools:targetApi="33" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
         <activity android:name=".AssistantActionActivity" android:exported="false"
             android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
+        <activity android:name=".SharedAudioActivity" android:exported="true"
+            android:label="@string/phone_shared_audio_label" android:excludeFromRecents="true" android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+        </activity>
         <service android:name=".PhoneUseService" android:exported="true"
             android:label="${mobileCodexPhoneControlLabel}" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

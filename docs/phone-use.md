@@ -29,6 +29,8 @@ Use **Settings → Tools** to grant the separate Android notification access for
 
 For audio inside a private app such as WhatsApp, navigate to the visible message and check the same item's controls or progress after tapping Play. Some apps play audio without exposing a media session. Playback from another app gives no evidence about the requested item.
 
+When the source app lets you share the selected audio through Android, choose **Play audio with Mobile Codex**, then tap **Play**. The card confirms that the file started or finished. Playback is local and uses the read grant from the source app for that file. The assistant can use the same controls during an authorized playback request.
+
 For an audio file in a folder granted through Android's picker, the built-in player reports playback when its position advances or a short file completes. Stop it from the media notification or with **Stop phone control**. If Android blocks starting the built-in player or reports an unsupported format before playback, the tool can open an external player. Inspect that player after a dispatch result to check playback.
 
 Configure an SMTP account and an AudD token in the native dialogs under **Settings → Tools**. Select STARTTLS if your SMTP server requires it, typically on port 587. For implicit TLS, typically on port 465, leave that option unchecked. Both modes validate the server certificate before sending credentials. The confirmation shows the sending account, server, TLS mode and entire email. SMTP acceptance means the server accepted the message for delivery. If the server's final answer is lost, check Sent before trying again.

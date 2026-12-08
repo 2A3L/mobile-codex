@@ -97,10 +97,20 @@ final class PhoneIntegrations {
 
     static Intent audioIntent(Context context, String contentUri) throws IOException {
         Uri uri = Uri.parse(contentUri == null ? "" : contentUri);
-        if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || uri.getAuthority() == null || uri.getAuthority().isEmpty()
+        requireAudioGrant(context, uri);
+        return new Intent(Intent.ACTION_VIEW).setDataAndType(uri, requireAudioType(context, uri))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    }
+
+    static void requireAudioGrant(Context context, Uri uri) throws IOException {
+        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
+            || uri.getAuthority() == null || uri.getAuthority().isEmpty()
             || context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 != PackageManager.PERMISSION_GRANTED)
             throw new IOException(context.getString(R.string.phone_audio_grant_required));
+    }
+
+    static String requireAudioType(Context context, Uri uri) throws IOException {
         String mime;
         try {
             mime = context.getContentResolver().getType(uri);
@@ -109,7 +119,7 @@ final class PhoneIntegrations {
         }
         if (mime == null || !mime.startsWith("audio/"))
             throw new IOException(context.getString(R.string.phone_audio_invalid_type));
-        return new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return mime;
     }
 
     static JSONObject openExternalAudioPlayer(Context context, Intent intent) throws IOException {

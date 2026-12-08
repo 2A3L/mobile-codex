@@ -2,6 +2,14 @@
     <string name="phone_audio_playback_title">Mobile Codex 오디오</string>
     <string name="phone_audio_playback_stop">오디오 중지</string>
     <string name="phone_audio_playback_error">Android에서 이 오디오 파일을 재생할 수 없습니다.</string>
+    <string name="phone_shared_audio_label">Mobile Codex로 오디오 재생</string>
+    <string name="phone_shared_audio_ready">공유된 오디오</string>
+    <string name="phone_shared_audio_play">재생</string>
+    <string name="phone_shared_audio_close">닫기</string>
+    <string name="phone_shared_audio_opening">공유된 오디오를 여는 중…</string>
+    <string name="phone_shared_audio_playing">공유된 오디오 재생을 시작했습니다.</string>
+    <string name="phone_shared_audio_completed">공유된 오디오 재생이 끝났습니다.</string>
+    <string name="phone_shared_audio_invalid">읽기 권한이 있는 오디오 파일 한 개를 공유해 주세요.</string>
     <string name="phone_audio_start_cancelled">오디오 재생이 취소되었습니다.</string>
     <string name="phone_focused_input_unavailable">확인한 입력란을 사용할 수 없거나 포커스가 바뀌었습니다. 화면을 다시 확인해 주세요.</string>
     <string name="phone_focused_input_invalid">제어 문자나 화면 요소 ID 없이 한 줄의 텍스트를 입력해 주세요.</string>

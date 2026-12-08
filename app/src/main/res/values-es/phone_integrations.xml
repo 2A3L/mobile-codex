@@ -3,6 +3,14 @@
     <string name="phone_audio_playback_stop">Detener audio</string>
     <string name="phone_audio_playback_error">Android no pudo reproducir este archivo de audio.</string>
     <string name="phone_audio_start_cancelled">Se canceló la reproducción del audio.</string>
+    <string name="phone_shared_audio_label">Reproducir audio con Mobile Codex</string>
+    <string name="phone_shared_audio_ready">Audio compartido</string>
+    <string name="phone_shared_audio_play">Reproducir</string>
+    <string name="phone_shared_audio_close">Cerrar</string>
+    <string name="phone_shared_audio_opening">Abriendo audio compartido…</string>
+    <string name="phone_shared_audio_playing">Se inició la reproducción del audio compartido.</string>
+    <string name="phone_shared_audio_completed">Terminó la reproducción del audio compartido.</string>
+    <string name="phone_shared_audio_invalid">Comparte un solo archivo de audio con permiso de lectura.</string>
     <string name="phone_focused_input_unavailable">El campo de texto observado ya no está disponible o perdió el foco. Vuelve a leer la pantalla.</string>
     <string name="phone_focused_input_invalid">Proporciona una línea de texto sin caracteres de control ni identificador de elemento.</string>
     <string name="phone_focused_editor_action_invalid">Indica la acción que muestra el editor enfocado, sin texto ni identificador de elemento.</string>

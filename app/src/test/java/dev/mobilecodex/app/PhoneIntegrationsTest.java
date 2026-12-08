@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import android.app.Application;
 import android.app.NotificationManager;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -154,6 +155,23 @@ public class PhoneIntegrationsTest {
         assertEquals("audio/ogg", context.started.getType());
         assertTrue((context.started.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
         assertFalse((context.started.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0);
+    }
+
+    @Test public void sharedAudioRequiresOneStreamWithAMatchingReadGrant() throws Exception {
+        ActivityRecorder context = new ActivityRecorder();
+        Intent share = new Intent(Intent.ACTION_SEND).setType("audio/ogg").putExtra(Intent.EXTRA_STREAM, AUDIO);
+        assertThrows(IOException.class, () -> SharedAudioActivity.sharedUri(context, share));
+        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        assertThrows(IOException.class, () -> SharedAudioActivity.sharedUri(context, share));
+        context.granted = AUDIO;
+        assertEquals(AUDIO, SharedAudioActivity.sharedUri(context, share));
+        ClipData clip = ClipData.newRawUri("shared sound", AUDIO);
+        share.setClipData(clip);
+        assertEquals(AUDIO, SharedAudioActivity.sharedUri(context, share));
+        clip.addItem(new ClipData.Item(TEXT));
+        assertThrows(IOException.class, () -> SharedAudioActivity.sharedUri(context, share));
+        share.setClipData(ClipData.newRawUri("different stream", TEXT));
+        assertThrows(IOException.class, () -> SharedAudioActivity.sharedUri(context, share));
     }
 
     @Test public void musicWithoutAnAppUsesTheAndroidMusicSelector() throws Exception {
