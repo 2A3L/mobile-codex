@@ -84,6 +84,44 @@ public class AssistantResultPanelTest {
         assertEquals("Keep this response", visibleText());
     }
 
+    @Test public void readsADeferredReplyOnceAfterBothListeningGatesClear() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        panel.begin("current");
+        panel.listening(true);
+        JSONObject dictation = VoiceInput.begin(app, "assistant", obj("scope", "assistant"));
+        try {
+            reply("current", "Abrí Ajustes.");
+            assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+            panel.listening(false);
+            assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+        } finally { VoiceInput.release(app, dictation.getString("receiptId")); }
+
+        panel.voiceInputChanged();
+        assertEquals("Abrí Ajustes.", visibleText());
+        TextToSpeech instance = ShadowTextToSpeech.getLastTextToSpeechInstance();
+        assertNotNull(instance);
+        ShadowTextToSpeech speech = initializeSpeech(instance);
+        panel.listening(false);
+        panel.voiceInputChanged();
+        assertEquals(List.of("Abrí Ajustes."), speech.getSpokenTextList());
+    }
+
+    @Test public void aSupersedingOrDismissedReplyIsNeverReadAfterListening() {
+        panel.begin("old");
+        panel.listening(true);
+        reply("old", "Superseded reply");
+        panel.begin("new");
+        panel.listening(false);
+        assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+
+        panel.listening(true);
+        reply("new", "Dismissed reply");
+        panel.lock();
+        panel.listening(false);
+        panel.voiceInputChanged();
+        assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+    }
+
     @Test public void onlyAnAcceptedReplyCanReopenItsConversationAndLockDisarmsTheButton() {
         var conversation = new Engine.AssistantConversation("voice-thread", "voice-account");
         panel.begin("expired");

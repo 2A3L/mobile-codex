@@ -40,7 +40,7 @@ final class AssistantResultPanel implements Engine.Ui {
     private PhoneUseService overlay;
     private String requestId = "", text = "";
     private Engine.AssistantConversation conversation;
-    private boolean waiting, listening, hiddenForControl, watchingScreen;
+    private boolean waiting, listening, hiddenForControl, watchingScreen, readReplyWhenAvailable;
     private LinearLayout card;
     private TextView title, body, read, followUp;
     private ScrollView scroll;
@@ -77,6 +77,7 @@ final class AssistantResultPanel implements Engine.Ui {
         waiting = true;
         listening = false;
         hiddenForControl = false;
+        readReplyWhenAvailable = false;
         render();
         if (card == null) return false;
         if (!watchingScreen) {
@@ -97,14 +98,14 @@ final class AssistantResultPanel implements Engine.Ui {
             cancelControl();
             speech.stop();
         }
-        render();
+        presentReply();
     }
     void voiceInputChanged() {
         if (VoiceInput.active()) {
             cancelControl();
             speech.stop();
         }
-        render();
+        presentReply();
     }
 
     void hideWhileActing() {
@@ -119,6 +120,7 @@ final class AssistantResultPanel implements Engine.Ui {
         cancelControl();
         engine.unobserve(this);
         waiting = false;
+        readReplyWhenAvailable = false;
         requestId = "";
         text = "";
         conversation = null;
@@ -161,8 +163,15 @@ final class AssistantResultPanel implements Engine.Ui {
         engine.unobserve(this);
         text = error.isBlank() ? reply : error;
         if (text.isBlank()) text = context.getString(R.string.assistant_empty_result);
+        readReplyWhenAvailable = true;
+        presentReply();
+    }
+
+    private void presentReply() {
         render();
-        if (canPresent()) speech.speak(text);
+        if (!readReplyWhenAvailable || !canPresent()) return;
+        readReplyWhenAvailable = false;
+        speech.speak(text);
     }
 
     void requestControl(String id, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
