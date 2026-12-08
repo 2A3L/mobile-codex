@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import android.app.Application;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -18,6 +19,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+
+import dev.mobilecodex.app.core.PhoneToolCatalog;
 
 import static dev.mobilecodex.app.core.Json.obj;
 import static org.junit.Assert.*;
@@ -124,6 +127,79 @@ public class EngineAssistantTurnTest {
             assertEquals("", destination(engine).getString("threadId"));
         } finally {
             engine.unobserve(observer);
+            engine.io.shutdownNow();
+        }
+    }
+
+    @Test public void voiceContinuesAnOldConversationWithCurrentAndroidTools() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        Engine engine = new Engine(app);
+        Files.write(app.getFilesDir().toPath().resolve("account-profiles/active"), "test-account".getBytes(StandardCharsets.UTF_8));
+        ReflectionHelpers.setField(engine, "account", obj("type", "chatgpt"));
+        List<JSONObject> threads = new ArrayList<>();
+        List<JSONObject> turns = new ArrayList<>();
+        engine.setTestTransport((method, args) -> switch (method) {
+            case "thread/start" -> {
+                threads.add(args);
+                String id = switch (threads.size()) {
+                    case 2 -> "thread-1";
+                    case 3 -> "";
+                    default -> "thread-" + threads.size();
+                };
+                yield obj("thread", obj("id", id));
+            }
+            case "thread/resume" -> obj();
+            case "turn/start" -> {
+                turns.add(args);
+                yield turns.size() == 2 ? obj("turn", obj()) : obj("turn", obj("id", "turn-" + turns.size()));
+            }
+            default -> throw new AssertionError(method);
+        });
+        try {
+            handle(engine, "chat.send", obj("text", "Remember that my fixture is named Finch"));
+            notification(engine, "turn/completed", complete("thread-1", "turn-1"));
+            JSONObject original = ReflectionHelpers.getField(engine, "active");
+            original.put("phoneToolsVersion", 0);
+            String originalId = original.getString("id");
+            String originalHistory = original.getJSONArray("messages").toString();
+            JSONObject oldDestination = destination(engine);
+            assertEquals(originalId, oldDestination.getString("threadId"));
+            assertEquals(1, threads.size());
+
+            for (int expectedStarts = 2; expectedStarts <= 4; expectedStarts++) {
+                assertThrows(ExecutionException.class, () ->
+                    assistantSend(engine, oldDestination, UUID.randomUUID().toString(), "Open Finch"));
+                assertEquals(expectedStarts, threads.size());
+                assertEquals(expectedStarts < 4 ? 1 : 2, turns.size());
+            }
+            assertEquals(originalId, destination(engine).getString("threadId"));
+            JSONArray saved = ReflectionHelpers.getField(engine, "sessions");
+            assertEquals(1, saved.length());
+
+            var upgraded = Engine.AssistantConversation.from(
+                assistantSend(engine, oldDestination, UUID.randomUUID().toString(), "Open Finch"));
+            assertNotEquals(originalId, upgraded.threadId());
+            assertEquals("thread-5", turns.get(2).getString("threadId"));
+            String toolCatalog = threads.get(4).getJSONArray("dynamicTools").toString();
+            assertTrue(toolCatalog.contains("\"mobile_phone_action\""));
+            assertTrue(toolCatalog.contains("\"mobile_phone_screen\""));
+            assertTrue(turns.get(2).getJSONArray("input").toString().contains("Remember that my fixture is named Finch"));
+            assertEquals("thread-1", original.getString("codexThreadId"));
+            assertEquals(originalHistory, original.getJSONArray("messages").toString());
+            JSONObject copy = ReflectionHelpers.getField(engine, "active");
+            assertEquals(originalId, copy.getJSONObject("forkedFrom").getString("sessionId"));
+            assertEquals(PhoneToolCatalog.VERSION, copy.getInt("phoneToolsVersion"));
+            assertEquals("Remember that my fixture is named Finch", copy.getJSONArray("messages").getJSONObject(0).getString("text"));
+
+            notification(engine, "turn/completed", complete("thread-5", "turn-3"));
+            assertEquals(upgraded.threadId(), destination(engine).getString("threadId"));
+            var next = Engine.AssistantConversation.from(
+                assistantSend(engine, destination(engine, upgraded), UUID.randomUUID().toString(), "Close it"));
+            assertEquals(upgraded, next);
+            assertEquals(5, threads.size());
+            assertEquals("thread-5", turns.get(3).getString("threadId"));
+            assertFalse(turns.get(3).getJSONArray("input").toString().contains("Remember that my fixture is named Finch"));
+        } finally {
             engine.io.shutdownNow();
         }
     }

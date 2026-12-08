@@ -849,7 +849,7 @@ public final class Engine {
                 if (draftAgents.length() > 0) active.put("agents", new JSONArray(draftAgents.toString()));
                 draftAgents = new JSONArray(); sessions.put(active);
             }
-            active.put("codexThreadId", remote); serverThreadId = remote;
+            active.put("codexThreadId", remote).put("phoneToolsVersion", PhoneToolCatalog.VERSION); serverThreadId = remote;
         } else {
             if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
             params.remove("dynamicTools"); params.put("threadId", activeCodexThreadId()).put("excludeTurns", true);
@@ -2500,6 +2500,10 @@ public final class Engine {
         // A runtime restart can discover a different signed-in account.
         if (assistantScope != null) requireAssistantScope(assistantScope);
         if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
+        if (active != null && !active.optString("workspaceKey").equals(documents.key()))
+            throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
+        boolean upgradeAssistantThread = assistantScope != null && phoneToolsVersion() < PhoneToolCatalog.VERSION;
+        if (upgradeAssistantThread) ensureSessionIdle(threadId);
         JSONObject defaults=providerSettings.preference("codex");
         if(active==null){
             if(model.isBlank()){
@@ -2515,17 +2519,22 @@ public final class Engine {
         String serviceTierForTurn = fastMode == null ? null : (fastMode ? fastServiceTier(actualModel) : "default");
         JSONObject candidate = null;
         String candidateRemoteId = "", candidateLocalId = "";
-        if (active == null) {
-            JSONObject params = threadStartParams(actualModel);
-            JSONObject thread = call("thread/start", params).getJSONObject("thread");
+        if (active == null || upgradeAssistantThread) {
+            JSONObject thread = call("thread/start", threadStartParams(actualModel)).getJSONObject("thread");
+            if (upgradeAssistantThread && (!(thread.opt("id") instanceof String id) || id.isBlank() || sessionByCodexThreadId(id) != null))
+                throw new IOException("The assistant conversation did not start.");
             candidateRemoteId = thread.getString("id");
-            candidateLocalId = "local-" + UUID.randomUUID();
-            candidate = obj("id", candidateLocalId, "sessionVersion", 2, "codexThreadId", candidateRemoteId,
-                "title", titleFor(text, attachmentIds), "workspace", sessionWorkspaceName(), "workspaceKey", documents.key(), "model", actualModel,
-                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", PhoneToolCatalog.VERSION, "consultToolsVersion", 1, "fastMode", false,
-                "effort",effort,"codexName",defaults.optString("name","Codex"),"codexAlias",defaults.optString("alias"));
+            if (upgradeAssistantThread) {
+                candidate = forkedSession(active, "").put("codexThreadId", candidateRemoteId).put("model", actualModel);
+                candidateLocalId = candidate.getString("id");
+            } else {
+                candidateLocalId = "local-" + UUID.randomUUID();
+                candidate = obj("id", candidateLocalId, "sessionVersion", 2, "codexThreadId", candidateRemoteId,
+                    "title", titleFor(text, attachmentIds), "workspace", sessionWorkspaceName(), "workspaceKey", documents.key(), "model", actualModel,
+                    "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", PhoneToolCatalog.VERSION, "consultToolsVersion", 1, "fastMode", false,
+                    "effort",effort,"codexName",defaults.optString("name","Codex"),"codexAlias",defaults.optString("alias"));
+            }
         } else {
-            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
             if (activeCodexThreadId().isBlank()) {
                 JSONObject thread = call("thread/start", threadStartParams(actualModel)).getJSONObject("thread");
                 candidateRemoteId = thread.getString("id");
@@ -2534,7 +2543,7 @@ public final class Engine {
         String targetLocal = candidate == null ? threadId : candidateLocalId;
         String targetRemote = candidateRemoteId.isBlank() ? activeCodexThreadId() : candidateRemoteId;
         JSONObject owner = candidate == null ? active : candidate;
-        if (candidate != null && draftAgents.length() > 0) candidate.put("agents", new JSONArray(draftAgents.toString()));
+        if (active == null && draftAgents.length() > 0) candidate.put("agents", new JSONArray(draftAgents.toString()));
         List<String> targets = AgentGroup.grouped(owner) ? AgentGroup.targets(text, owner) : List.of(AgentGroup.CODEX);
         JSONObject quotaPolicy=providerSettings.delegation();
         // The original structured input must not be silently lost during a cross-provider transfer.
@@ -2545,7 +2554,10 @@ public final class Engine {
                 prepend(input,AgentGroup.codexContext(owner,owner.getJSONArray("messages"),owner.getJSONArray("messages").length(),Set.of())):null;
             // Only invited agents were called; Codex reads this message on its next turn.
             if (candidate != null) { active = candidate; threadId = candidateLocalId; serverThreadId = candidateRemoteId; sessions.put(active); }
-            else if (activeCodexThreadId().isBlank() && !candidateRemoteId.isBlank()) { active.put("codexThreadId", candidateRemoteId); serverThreadId = candidateRemoteId; }
+            else if (activeCodexThreadId().isBlank() && !candidateRemoteId.isBlank()) {
+                active.put("codexThreadId", candidateRemoteId).put("phoneToolsVersion", PhoneToolCatalog.VERSION);
+                serverThreadId = candidateRemoteId;
+            }
             active.getJSONArray("messages").put(userMessage(text, attachmentIds, skills, mentions));
             draftAgents = new JSONArray();
             GroupRun run = new GroupRun(threadId); run.model = actualModel; run.effort = effort;
@@ -2578,10 +2590,15 @@ public final class Engine {
             if (!effort.isEmpty()) params.put("effort", effort);
             if (serviceTierForTurn != null) params.put("serviceTierForTurn", serviceTierForTurn);
             JSONObject turn = call("turn/start", params).optJSONObject("turn");
+            if (upgradeAssistantThread && (turn == null || !(turn.opt("id") instanceof String id) || id.isBlank()))
+                throw new IOException("The assistant turn did not start.");
             if (candidate != null) { active = candidate; threadId = candidateLocalId; serverThreadId = candidateRemoteId; sessions.put(active); }
             else {
                 active.put("model", actualModel);
-                if (activeCodexThreadId().isBlank()) { active.put("codexThreadId", targetRemote).put("consultToolsVersion", 1); serverThreadId = targetRemote; }
+                if (activeCodexThreadId().isBlank()) {
+                    active.put("codexThreadId", targetRemote).put("phoneToolsVersion", PhoneToolCatalog.VERSION).put("consultToolsVersion", 1);
+                    serverThreadId = targetRemote;
+                }
             }
             if (fastMode != null) active.put("fastMode", fastMode);
             active.remove("forkContextPending");
@@ -2641,6 +2658,12 @@ public final class Engine {
         JSONObject source=session(sourceId);
         if(source==null||source.optBoolean("deletionPending"))throw new IOException(t("분기할 대화를 찾을 수 없습니다."));
         ensureSessionIdle(sourceId);
+        JSONObject fork = forkedSession(source, until);
+        JSONArray next=new JSONArray(sessions.toString()).put(fork);
+        persistSessions(next);replaceSessions(next);
+        resume(fork.getString("id"));draftAgents=new JSONArray();
+    }
+    private JSONObject forkedSession(JSONObject source, String until) throws Exception {
         JSONArray history=source.optJSONArray("messages");if(history==null)history=new JSONArray();
         int end=until.isBlank()?history.length()-1:AgentGroup.indexOf(history,until);
         if(!until.isBlank()&&end<0)throw new IOException(t("분기할 메시지를 찾을 수 없습니다."));
@@ -2662,16 +2685,14 @@ public final class Engine {
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(분기)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
             "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",PhoneToolCatalog.VERSION,"consultToolsVersion",1,
-            "forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
+            "forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",source.getString("id"),"messageId",until));
         JSONArray agents=source.optJSONArray("agents"),freshAgents=new JSONArray();
         if(agents!=null)for(int i=0;i<agents.length();i++){
             JSONObject agent=agents.optJSONObject(i);if(agent==null)continue;
             JSONObject copy=new JSONObject(agent.toString());copy.remove("nativeSession");copy.remove("cursorId");freshAgents.put(copy);
         }
         if(freshAgents.length()>0)fork.put("agents",freshAgents);
-        JSONArray next=new JSONArray(sessions.toString()).put(fork);
-        persistSessions(next);replaceSessions(next);
-        resume(id);draftAgents=new JSONArray();
+        return fork;
     }
     private void renameSession(String id, String title) throws Exception {
         // Titles are Mobile Codex local aliases: they remain available without starting or signing in to Codex.
