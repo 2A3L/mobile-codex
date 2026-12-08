@@ -35,6 +35,7 @@ public final class PhoneUseService extends AccessibilityService {
     private final Set<CompletableFuture<JSONObject>> pending = ConcurrentHashMap.newKeySet();
     private long revision;
     private PhoneScreen screen;
+    private FocusedTextInput focusedTextInput;
     private Button stopButton;
     private FloatingChat floatingChat;
     // The main-thread voice result belongs to the request, even if Android unbinds its overlay.
@@ -142,6 +143,7 @@ public final class PhoneUseService extends AccessibilityService {
         requireUnlocked();
         if (!claimApproval.getAsBoolean()) return false;
         showStopButton();
+        if (Build.VERSION.SDK_INT >= 33) FocusedTextInput.setEnabled(this, true);
         invalidate(); gate.enable(); changed();
         return true;
     }
@@ -164,13 +166,16 @@ public final class PhoneUseService extends AccessibilityService {
             // A delayed cleanup from an earlier stop must not remove a newly enabled stop button.
             if (service != instance || service.gate.enabled()) return;
             if (assistantResult != null) assistantResult.cancelControl();
-            service.invalidate(); service.removeStopButton(); service.changed();
+            service.invalidate(); service.removeStopButton();
+            if (Build.VERSION.SDK_INT >= 33) FocusedTextInput.setEnabled(service, false);
+            service.changed();
         };
         if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else service.main.post(cleanup);
     }
     @Override protected void onServiceConnected() {
         instance = this;
         gate.stop();
+        if (Build.VERSION.SDK_INT >= 33) FocusedTextInput.setEnabled(this, false);
         if (assistantResult != null) assistantResult.attachOverlay(this);
         changed();
     }
@@ -184,6 +189,9 @@ public final class PhoneUseService extends AccessibilityService {
                 if (targetOrUnknown) invalidate();
                 else if (!screen.coordinateTargetsChanged && !isOwnOverlayWindow(sourceWindow))
                     screen.coordinateTargetsChanged = true;
+            }
+            case AccessibilityEvent.TYPE_VIEW_FOCUSED, AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                if (targetOrUnknown && focusedTextInput != null) invalidate();
             }
             case AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
                 // The assistant updates its own overlays while a tool is running.
@@ -216,7 +224,11 @@ public final class PhoneUseService extends AccessibilityService {
     private void changed() {
         if (getApplication() instanceof MobileCodexApp app) app.engine().phoneStateChanged();
     }
-    private void invalidate() { revision++; if (screen != null) { screen.close(); screen = null; } }
+    private void invalidate() {
+        revision++;
+        if (screen != null) { screen.close(); screen = null; }
+        if (focusedTextInput != null) { focusedTextInput.close(); focusedTextInput = null; }
+    }
     private void requireUnlocked() throws IOException {
         requireUnlocked(this);
     }
@@ -366,9 +378,14 @@ public final class PhoneUseService extends AccessibilityService {
         invalidate(); AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IOException(t("활성 화면을 읽을 수 없습니다. 앱을 열고 다시 시도해 주세요."));
         DisplayMetrics metrics = metrics();
-        try { requireDefaultDisplay(root); screen = new PhoneScreen(root, revision, metrics.widthPixels, metrics.heightPixels); }
+        try {
+            requireDefaultDisplay(root);
+            screen = new PhoneScreen(root, revision, metrics.widthPixels, metrics.heightPixels);
+            if (Build.VERSION.SDK_INT >= 33) focusedTextInput = FocusedTextInput.capture(this, root);
+        }
         finally { root.recycle(); }
         PhoneScreen captured = screen;
+        captured.data.put("focusedTextInputAvailable", focusedTextInput != null);
         Boolean mediaActive = PhoneIntegrations.deviceMediaActive(this);
         if (mediaActive != null) captured.data.put("deviceMediaActive", mediaActive);
         Rect overlay = stopBounds();
@@ -430,7 +447,15 @@ public final class PhoneUseService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IOException(t("활성 화면이 없습니다."));
         DisplayMetrics metrics = metrics();
-        try { requireDefaultDisplay(root); screen.requireFresh(args.optString("snapshotId"), revision, root.getWindowId(), PhoneScreen.value(root.getPackageName()), metrics.widthPixels, metrics.heightPixels); }
+        try {
+            requireDefaultDisplay(root);
+            screen.requireFresh(args.optString("snapshotId"), revision, root.getWindowId(),
+                PhoneScreen.value(root.getPackageName()), metrics.widthPixels, metrics.heightPixels);
+            if (action.equals("insert_text")) {
+                insertFocusedText(args, root, ticket, future);
+                return;
+            }
+        }
         finally { root.recycle(); }
         if (!args.optString("nodeId").isEmpty()) {
             AccessibilityNodeInfo node = screen.node(args.getString("nodeId"));
@@ -478,6 +503,27 @@ public final class PhoneUseService extends AccessibilityService {
         }, main);
         invalidate(); if (!dispatched) success(future, ticket, obj("accepted", false, "action", action));
     }
+
+    private void insertFocusedText(JSONObject args, AccessibilityNodeInfo root, long ticket, CompletableFuture<JSONObject> future) throws Exception {
+        if (Build.VERSION.SDK_INT < 33 || focusedTextInput == null || !focusedTextInput.stillFocused(this, root))
+            throw new IOException(getString(R.string.phone_focused_input_unavailable));
+        if (args.has("nodeId") || !(args.opt("text") instanceof String text) || !isFocusedInputText(text))
+            throw new IOException(getString(R.string.phone_focused_input_invalid));
+        synchronized (this) {
+            if (future.isDone()) return;
+            gate.check(ticket);
+            requireUnlocked();
+            focusedTextInput.insert(text);
+        }
+        invalidate();
+        success(future, ticket, obj("accepted", true, "status", "dispatched", "action", "insert_text", "verify", "mobile_phone_screen"));
+    }
+
+    static boolean isFocusedInputText(String text) {
+        return !text.isEmpty() && text.length() <= 50000 &&
+            text.chars().noneMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029);
+    }
+
     private void requireAutomationView() throws IOException {
         if (getApplication() instanceof MobileCodexApp app && app.engine().assistantApprovalVisible())
             throw new IOException(getString(R.string.phone_external_in_progress));

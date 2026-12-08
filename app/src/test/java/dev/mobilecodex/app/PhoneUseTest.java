@@ -4,6 +4,7 @@ import android.app.Application;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
+import android.text.InputType;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityRecord;
@@ -29,6 +30,26 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {29, 35}, application = Application.class)
 public class PhoneUseTest {
+    @Test public void focusedInputRejectsSubmissionCharactersAndKeepsOneLineOfUnicode() {
+        assertTrue(PhoneUseService.isFocusedInputText("echo Pingüino 山 🎵"));
+        assertFalse(PhoneUseService.isFocusedInputText(""));
+        assertFalse(PhoneUseService.isFocusedInputText("first\nsecond"));
+        assertFalse(PhoneUseService.isFocusedInputText("first\r"));
+        assertFalse(PhoneUseService.isFocusedInputText("first\u001b"));
+        assertFalse(PhoneUseService.isFocusedInputText("first\u2028second"));
+        assertFalse(PhoneUseService.isFocusedInputText("x".repeat(50001)));
+    }
+
+    @Test @Config(sdk = 35) public void focusedInputRecognizesPasswordVariationsWithOtherInputFlags() {
+        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
+        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD));
+        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
+        assertFalse(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        assertFalse(FocusedTextInput.passwordType(InputType.TYPE_NULL));
+    }
+
     @Test public void passwordNodesAreRedactedAndSuppressScreenshot() throws Exception {
         AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
         root.setPackageName("test.app"); root.setText("private-password"); root.setContentDescription("also-private");

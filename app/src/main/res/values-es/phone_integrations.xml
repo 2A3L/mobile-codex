@@ -1,4 +1,6 @@
 <resources>
+    <string name="phone_focused_input_unavailable">El campo de texto observado ya no está disponible o perdió el foco. Vuelve a leer la pantalla.</string>
+    <string name="phone_focused_input_invalid">Proporciona una línea de texto sin caracteres de control ni identificador de elemento.</string>
     <string name="now_playing_service_label">Reproducción en curso para Mobile Codex</string>
     <string name="now_playing_permission_required">Activa Reproducción en curso para Mobile Codex en el acceso a notificaciones de Android para identificar lo que está sonando.</string>
     <string name="phone_media_unavailable">Las sesiones multimedia de Android no están disponibles.</string>
