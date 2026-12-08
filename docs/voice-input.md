@@ -1,5 +1,9 @@
 # Voice input
 
+## Android assistant
+
+Invoke Mobile Codex as Android's default assistant to dictate a request. The answer appears in the assistant card and is read aloud. Tap **Continue speaking** on the card to start another voice request in the same conversation. If that conversation has been deleted or its account has changed, the card explains that it's unavailable.
+
 ## Codex Live
 
 The Live button next to dictation opens a voice conversation in the current Codex chat. The central orb follows actual input and output audio levels. Microphone mute, text input, voice/language settings, and end-call controls are available. A call started while the app is visible continues when switching apps or locking the screen. The Codex Live notification opens the call or ends voice without interrupting an existing Codex task. On Android 12 and later it uses the system ongoing-call notification with elapsed time. Losing audio focus, changing chats, or removing the task ends capture; returning never restarts an ended call automatically. Activity recreation retains the current native call.

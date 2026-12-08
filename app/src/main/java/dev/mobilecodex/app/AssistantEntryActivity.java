@@ -3,6 +3,7 @@ package dev.mobilecodex.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
@@ -28,18 +29,20 @@ import static dev.mobilecodex.app.core.Json.obj;
 
 public final class AssistantEntryActivity extends Activity implements Engine.Ui {
     private static final int MICROPHONE_REQUEST = 1;
+    private static final String FOLLOW_UP_THREAD = "followUpThread", FOLLOW_UP_ACCOUNT = "followUpAccount";
     private static final int PRIMARY = 0xfff1f6f7, SECONDARY = 0xffafbfca, ACCENT = 0xff93ebd4;
     private static AssistantEntryActivity visibleLocalCard;
     private InlineDictation dictation;
     private Engine engine;
     private AssistantSpeech localSpeech;
     private JSONObject destination, outgoing;
+    private Engine.AssistantConversation continuation, localConversation;
     private String transcript = "", localReplyRequest = "", localReply = "";
     private String localApprovalId = "";
     private int destinationLookup;
     private boolean resumed, requested, askingPermission, resultPaused;
     private boolean readReplyOnFocus;
-    private TextView status, words, control, keyboard, replay;
+    private TextView status, words, control, keyboard, replay, followUp;
     private VoiceMeter meter;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -49,6 +52,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             return;
         }
         engine = ((MobileCodexApp) getApplication()).engine();
+        continuation = continuationFrom(getIntent());
         buildPanel();
         PhoneUseService.collapseFloatingForAssistant();
         pauseResult();
@@ -58,7 +62,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     private void loadDestination() {
         destination = null;
         int lookup = ++destinationLookup;
-        engine.assistantDestination((value, error) -> runOnUiThread(() -> {
+        engine.assistantDestination(continuation, (value, error) -> runOnUiThread(() -> {
             if (isFinishing() || lookup != destinationLookup) return;
             if (error != null) {
                 dictation.cancel();
@@ -66,7 +70,8 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
                 return;
             }
             destination = value;
-            sendWhenReady();
+            if (continuation == null) sendWhenReady();
+            else if (resumed && hasWindowFocus() && unlocked()) dictation.start();
         }));
     }
 
@@ -90,18 +95,37 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         super.onNewIntent(intent);
         if (Intent.ACTION_ASSIST.equals(intent.getAction()) && dictation != null && !dictation.busy()
             && !askingPermission && outgoing == null && transcript.isBlank()) {
-            if (localSpeech != null) localSpeech.stop();
-            readReplyOnFocus = false;
-            localReplyRequest = "";
-            localReply = "";
-            localApprovalId = "";
-            engine.unobserve(this);
-            replay.setVisibility(View.GONE);
-            destination = null;
-            destinationLookup++;
-            requested = false;
-            listenWhenFocused();
+            restartListening(continuationFrom(intent));
         }
+    }
+
+    static Intent followUpIntent(Context context, Engine.AssistantConversation conversation) {
+        return new Intent(Intent.ACTION_ASSIST, null, context, AssistantEntryActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(FOLLOW_UP_THREAD, conversation.threadId())
+            .putExtra(FOLLOW_UP_ACCOUNT, conversation.accountKey());
+    }
+
+    private static Engine.AssistantConversation continuationFrom(Intent intent) {
+        String threadId = intent.getStringExtra(FOLLOW_UP_THREAD), account = intent.getStringExtra(FOLLOW_UP_ACCOUNT);
+        return threadId == null || account == null ? null : new Engine.AssistantConversation(threadId, account);
+    }
+
+    private void restartListening(Engine.AssistantConversation conversation) {
+        if (localSpeech != null) localSpeech.stop();
+        readReplyOnFocus = false;
+        localReplyRequest = "";
+        localReply = "";
+        localApprovalId = "";
+        localConversation = null;
+        continuation = conversation;
+        engine.unobserve(this);
+        replay.setVisibility(View.GONE);
+        followUp.setVisibility(View.GONE);
+        destination = null;
+        destinationLookup++;
+        requested = false;
+        listenWhenFocused();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -129,7 +153,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             dictation.prepare(obj("scope", "assistant"));
             engine.restoreAccount();
             loadDestination();
-            dictation.start();
+            if (continuation == null) dictation.start();
         } catch (Exception error) { showError(error.getMessage()); }
     }
 
@@ -178,7 +202,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         String requestId = UUID.randomUUID().toString();
         JSONObject args = obj("requestId", requestId, "text", transcript, "expectedThreadId", destination.optString("threadId"),
             "workspaceKey", workspace == null ? "" : workspace.optString("key"), "expectedTurnId", destination.optString("turnId"),
-            "assistantAccountKey", destination.optString("assistantAccountKey"));
+            "assistantAccountKey", destination.optString("assistantAccountKey"), "assistantFollowUp", continuation != null);
         transcript = "";
         if (PhoneUseService.beginAssistantResult(requestId)) {
             outgoing = args;
@@ -201,9 +225,10 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             localApprovalId = approvalId;
             presentLocalApproval();
             return true;
-        }, (value, error) -> {
-            if (error != null) runOnUiThread(() -> showLocalReply(requestId, errorText(error)));
-        });
+        }, (value, error) -> runOnUiThread(() -> {
+            if (error != null) showLocalReply(requestId, errorText(error));
+            else if (requestId.equals(localReplyRequest)) localConversation = Engine.AssistantConversation.from(value);
+        }));
     }
 
     private void presentLocalApproval() {
@@ -238,6 +263,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         words.setText(localReply);
         words.setVisibility(View.VISIBLE);
         replay.setVisibility(View.VISIBLE);
+        followUp.setVisibility(localConversation == null ? View.GONE : View.VISIBLE);
         readReplyOnFocus = true;
         speakLocalReply();
     }
@@ -275,9 +301,11 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         outgoing = null;
         if (args != null && unlocked()) {
             String requestId = args.optString("requestId");
-            engine.sendFromAssistant(args, approvalId -> PhoneUseService.launchAssistantApproval(requestId, approvalId), (value, error) -> {
-                if (error != null) runOnUiThread(() -> PhoneUseService.failAssistantResult(requestId, errorText(error)));
-            });
+            engine.sendFromAssistant(args, approvalId -> PhoneUseService.launchAssistantApproval(requestId, approvalId),
+                (value, error) -> runOnUiThread(() -> {
+                    if (error != null) PhoneUseService.failAssistantResult(requestId, errorText(error));
+                    else PhoneUseService.acceptAssistantResult(requestId, Engine.AssistantConversation.from(value));
+                }));
         }
     }
 
@@ -326,6 +354,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             catch (Exception error) { Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show(); }
         }, () -> {}).create();
         dialog.setOnDismissListener(ignored -> {
+            if (!localReplyRequest.isEmpty() || !localReply.isEmpty()) return;
             requested = false;
             listenWhenFocused();
         });
@@ -413,9 +442,17 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         };
         details.addView(words);
         card.addView(details);
+        LinearLayout replyActions = new LinearLayout(this);
+        replyActions.setGravity(Gravity.END);
         replay = button(R.string.assistant_read_result, this::speakLocalReply);
         replay.setVisibility(View.GONE);
-        card.addView(replay);
+        replyActions.addView(replay);
+        followUp = button(R.string.assistant_follow_up, () -> {
+            if (localConversation != null && canSpeakLocalReply() && !isFinishing()) restartListening(localConversation);
+        });
+        followUp.setVisibility(View.GONE);
+        replyActions.addView(followUp);
+        card.addView(replyActions);
         control = button(R.string.assistant_enable_control, this::requestControl);
         control.setVisibility(PhoneUseService.status(this).optBoolean("enabled") ? View.GONE : View.VISIBLE);
         card.addView(control);

@@ -383,13 +383,27 @@ public final class Engine {
         });
     }
     public void detach(Ui ui) { if (this.ui == ui) this.ui = null; }
-    void assistantDestination(Reply reply) {
+    record AssistantConversation(String threadId, String accountKey) {
+        static AssistantConversation from(JSONObject result) {
+            return new AssistantConversation(result.optString("threadId"), result.optString("assistantAccountKey"));
+        }
+    }
+
+    void assistantDestination(AssistantConversation conversation, Reply reply) {
         io.execute(() -> {
             try {
                 String accountKey = accountProfiles.activeKey();
-                JSONObject preferred = session(accountKey.isBlank() ? "" :
-                    context.getSharedPreferences("assistant-threads", 0).getString(accountKey, ""));
-                if (preferred == null || preferred.optBoolean("deletionPending") || !accountKey.equals(lastConversationAccount(preferred))) {
+                String preferredId = conversation != null ? conversation.threadId() : accountKey.isBlank() ? "" :
+                    context.getSharedPreferences("assistant-threads", 0).getString(accountKey, "");
+                JSONObject preferred = session(preferredId);
+                boolean available = preferred != null && !preferred.optBoolean("deletionPending")
+                    && accountKey.equals(lastConversationAccount(preferred));
+                if (conversation != null) {
+                    if (!accountKey.equals(conversation.accountKey()) || !available)
+                        throw new IOException(context.getString(R.string.assistant_conversation_changed));
+                    ensureEngineIdle();
+                }
+                if (!available) {
                     if (active != null && (accountKey.isBlank() || !accountKey.equals(lastConversationAccount(active)))) {
                         ensureEngineIdle();
                         documents.selectProject("");
@@ -437,6 +451,15 @@ public final class Engine {
                 (assistantTurn == null || !assistantTurn.localThread.equals(threadId) || !assistantTurn.turnId.equals(turnId))))
             throw new IOException("Wait for the other conversation to finish before using the assistant.");
     }
+    private void requireAssistantScope(JSONObject args) throws Exception {
+        String accountKey = accountProfiles.activeKey();
+        if (!args.has("expectedThreadId") || !accountKey.equals(args.getString("assistantAccountKey")) ||
+                (args.optBoolean("assistantFollowUp") && (active == null || active.optBoolean("deletionPending")
+                    || !accountKey.equals(lastConversationAccount(active)))))
+            throw new IOException(context.getString(R.string.assistant_conversation_changed));
+        requireScope(args);
+        requireChatScope(args);
+    }
     void sendFromAssistant(JSONObject args, AssistantApprovalLauncher approvalLauncher, Reply reply) {
         io.execute(() -> {
             try {
@@ -444,18 +467,14 @@ public final class Engine {
                     t("대화 기록을 저장할 수 없습니다. 복구가 필요합니다. 원본은 보존되어 있습니다."), null);
                 String requestId = args.getString("requestId");
                 UUID.fromString(requestId);
-                String accountKey = accountProfiles.activeKey();
-                if (!args.has("expectedThreadId") || !accountKey.equals(args.getString("assistantAccountKey")))
-                    throw new IOException("The assistant conversation or account changed.");
-                requireScope(args);
-                requireChatScope(args);
+                requireAssistantScope(args);
                 requireAssistantTurnAvailable();
                 if (active != null && AgentGroup.grouped(active))
                     throw new IOException("Use a Codex-only conversation for voice assistant requests.");
                 String message = args.getString("text").trim();
                 if (message.isBlank()) throw new IOException("The assistant request was empty.");
                 if (busy) steer(args, true);
-                else send(message, "", "", null, null, null, null, false, true);
+                else send(message, "", "", null, null, null, null, false, args);
                 if (turnId.isBlank() || activeCodexThreadId().isBlank()) throw new IOException("The assistant turn did not start.");
                 AssistantTurn previous = assistantTurn;
                 assistantTurn = new AssistantTurn(requestId, threadId, activeCodexThreadId(), turnId, approvalLauncher);
@@ -464,7 +483,7 @@ public final class Engine {
                 String confirmedAccount = accountProfiles.activeKey();
                 if (!confirmedAccount.isBlank())
                     context.getSharedPreferences("assistant-threads", 0).edit().putString(confirmedAccount, threadId).apply();
-                reply.complete(obj("ok", true), null);
+                reply.complete(obj("ok", true, "threadId", threadId, "assistantAccountKey", confirmedAccount), null);
             } catch (Exception e) { reply.complete(null, unwrap(e)); }
         });
     }
@@ -1161,7 +1180,7 @@ public final class Engine {
                     case "chat.send" -> { requireChatScope(args); if (args.has("chatIconsEnabled")) setChatIconsEnabled(args.getBoolean("chatIconsEnabled"));
                         send(args.optString("text", ""), args.optString("model", ""), args.optString("effort", ""),
                         args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"),
-                        args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro"), false); reply.complete(obj("ok", true), null); }
+                        args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro"), null); reply.complete(obj("ok", true), null); }
                     case "chat.queue.add" -> { queueChat(args); reply.complete(snapshot(), null); }
                     case "chat.queue.remove" -> { removeQueuedChat(args); reply.complete(snapshot(), null); }
                     case "chat.queue.run" -> { requireQueueScope(args); ensureEngineIdle(); armedChatQueues.add(threadId); try { dispatchQueuedChat(threadId); } catch (Exception e) { armedChatQueues.remove(threadId); publish(); throw e; } reply.complete(snapshot(), null); }
@@ -2040,7 +2059,7 @@ public final class Engine {
         String id=first.optString("id");
         try {
             // Respect the latest explicit UI preference, not a stale icon setting.
-            send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false,false);
+            send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false,null);
             JSONObject owner=session(local);
             if(owner==null)throw new IOException(t("대화를 찾을 수 없습니다."));
             JSONArray q=queuedChats(owner), remaining=new JSONArray();
@@ -2466,7 +2485,7 @@ public final class Engine {
         else if (projectPath != null && projectPath.matches("/projects/[A-Za-z0-9_-]+")) scoped = projectPath + "/c/" + conversationId;
         return normalized.equals(scoped) ? normalized : "";
     }
-    private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro, boolean fromAssistant) throws Exception {
+    private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro, JSONObject assistantScope) throws Exception {
         if (!liveRemote.isBlank()) throw new IOException(t("음성 화면에서 메시지를 보내거나 음성 대화를 종료해 주세요."));
         // A new message from the user ends the previous answering order.
         GroupRun previousRun = group; if (previousRun != null) cancelGroup(previousRun);
@@ -2476,8 +2495,10 @@ public final class Engine {
         documents.requireWorkspaceAvailable();
         JSONArray input = input(text, attachmentIds, skills, mentions);
         if (input.length() == 0) throw new IOException(t("메시지나 첨부 파일을 추가해 주세요."));
-        if (fromAssistant) input = prepend(input, ASSISTANT_TURN_CONTEXT);
+        if (assistantScope != null) input = prepend(input, ASSISTANT_TURN_CONTEXT);
         start();
+        // A runtime restart can discover a different signed-in account.
+        if (assistantScope != null) requireAssistantScope(assistantScope);
         if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
         JSONObject defaults=providerSettings.preference("codex");
         if(active==null){

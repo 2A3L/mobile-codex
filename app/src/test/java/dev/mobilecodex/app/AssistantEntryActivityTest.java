@@ -27,6 +27,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowSpeechRecognizer;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -188,7 +189,7 @@ public class AssistantEntryActivityTest {
             assertEquals(pendingText, words.getText().toString());
 
             activity.windowFocusChanged(false);
-            emitAssistantReply(engine, requestId, "Mandarina\nSegunda línea");
+            completeVoiceTurn(engine, "Mandarina\nSegunda línea");
             assertEquals("Mandarina\nSegunda línea", words.getText().toString());
             assertEquals(View.VISIBLE, words.getVisibility());
             assertFalse(activity.get().isFinishing());
@@ -201,6 +202,16 @@ public class AssistantEntryActivityTest {
             activity.get().getWindow().getDecorView().findViewsWithText(controls,
                 activity.get().getString(R.string.assistant_read_result), View.FIND_VIEWS_WITH_TEXT);
             assertTrue(controls.stream().anyMatch(View::isShown));
+
+            TextView followUp = ReflectionHelpers.getField(activity.get(), "followUp");
+            assertTrue(followUp.isShown());
+            assertTrue(followUp.performClick());
+            assertFalse(followUp.isShown());
+            var next = beginListening(activity, engine);
+            next.triggerOnResults(recognized("Ahora en mayúsculas"));
+            drain(engine);
+            assertEquals(List.of("Show mandarina", "Ahora en mayúsculas"), turns);
+            assertFalse(activity.get().isFinishing());
         } finally {
             activity.pause().stop().destroy();
             engine.io.shutdownNow();
@@ -253,10 +264,18 @@ public class AssistantEntryActivityTest {
 
             String requestId = ReflectionHelpers.getField(activity.get(), "localReplyRequest");
             assertFalse(requestId.isBlank());
-            emitAssistantReply(engine, requestId, "Mandarina en el asistente");
+            completeVoiceTurn(engine, "Mandarina en el asistente");
             TextView words = ReflectionHelpers.getField(activity.get(), "words");
             assertTrue(words.isShown());
             assertEquals("Mandarina en el asistente", words.getText().toString());
+
+            TextView control = ReflectionHelpers.getField(activity.get(), "control");
+            control.performClick();
+            ShadowAlertDialog.getLatestAlertDialog().dismiss();
+            drain(engine);
+            assertFalse(VoiceInput.active());
+            assertEquals("Mandarina en el asistente", words.getText().toString());
+            assertTrue(ReflectionHelpers.<TextView>getField(activity.get(), "followUp").isShown());
 
             activity.pause().stop();
             drain(engine);
@@ -380,6 +399,17 @@ public class AssistantEntryActivityTest {
                 from(JSONObject.class, obj("requestId", requestId, "text", text)));
         }).get(5, TimeUnit.SECONDS);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static void completeVoiceTurn(Engine engine, String text) throws Exception {
+        engine.io.submit(() -> {
+            ReflectionHelpers.callInstanceMethod(engine, "onNotification", from(String.class, "item/completed"),
+                from(JSONObject.class, obj("threadId", "assistant-thread", "turnId", "assistant-turn",
+                    "item", obj("id", "answer", "type", "agentMessage", "phase", "final_answer", "text", text))));
+            ReflectionHelpers.callInstanceMethod(engine, "onNotification", from(String.class, "turn/completed"),
+                from(JSONObject.class, obj("threadId", "assistant-thread", "turn", obj("id", "assistant-turn", "status", "completed"))));
+        }).get(5, TimeUnit.SECONDS);
+        drain(engine);
     }
 
     private static void drain(Engine engine) throws Exception {

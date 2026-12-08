@@ -24,6 +24,8 @@
     <string name="assistant_enable_control">Permitir control del teléfono</string>
     <string name="assistant_write">Escribir</string>
     <string name="assistant_read_result">Leer</string>
+    <string name="assistant_follow_up">Seguir hablando</string>
+    <string name="assistant_conversation_changed">Esta conversación del asistente ya no está disponible.</string>
     <string name="assistant_close_result">Cerrar respuesta del asistente</string>
     <string name="assistant_empty_result">La petición terminó sin respuesta.</string>
     <string name="assistant_local_card_control_paused">El control del teléfono está en pausa mientras se muestra esta tarjeta del asistente.</string>

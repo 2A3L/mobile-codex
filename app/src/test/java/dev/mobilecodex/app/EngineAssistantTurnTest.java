@@ -42,6 +42,8 @@ public class EngineAssistantTurnTest {
                 yield obj("thread", obj("id", remote));
             }
             case "thread/resume" -> obj();
+            case "account/read" -> obj("account", obj("type", "chatgpt", "email", "unexpected@example.test"));
+            case "account/rateLimits/read" -> obj("rateLimits", obj());
             case "turn/start" -> {
                 turns.add(args);
                 yield obj("turn", obj("id", "turn-" + turns.size()));
@@ -58,7 +60,10 @@ public class EngineAssistantTurnTest {
         try {
             JSONObject destination = destination(engine);
             String request = UUID.randomUUID().toString();
-            assistantSend(engine, destination, request, "Display hello");
+            var conversation = Engine.AssistantConversation.from(assistantSend(engine, destination, request, "Display hello"));
+            assertEquals("test-account", conversation.accountKey());
+            assertFalse(conversation.threadId().isBlank());
+            assertThrows(ExecutionException.class, () -> destination(engine, conversation));
             var voiceInput = turns.get(0).getJSONArray("input");
             assertTrue(voiceInput.getJSONObject(0).getString("text").contains("shown in a visible card"));
             assertEquals("Display hello", voiceInput.getJSONObject(voiceInput.length() - 1).getString("text"));
@@ -76,19 +81,38 @@ public class EngineAssistantTurnTest {
 
             handle(engine, "chat.new", obj());
             handle(engine, "chat.send", obj("text", "Normal chat"));
+            String ordinaryThread = ReflectionHelpers.getField(engine, "threadId");
             assertEquals(1, turns.get(1).getJSONArray("input").length());
             assertThrows(ExecutionException.class, () -> destination(engine));
             notification(engine, "turn/completed", complete("thread-2", "turn-2"));
 
-            assistantSend(engine, destination(engine), UUID.randomUUID().toString(), "Make it bigger");
+            assertEquals(conversation.threadId(), destination(engine).getString("threadId"));
+            app.getSharedPreferences("assistant-threads", 0).edit().putString(conversation.accountKey(), ordinaryThread).apply();
+            var followUp = destination(engine, conversation);
+            handle(engine, "chat.resume", obj("id", ordinaryThread));
+            assertThrows(ExecutionException.class, () ->
+                assistantSend(engine, followUp, UUID.randomUUID().toString(), "Wrong thread"));
+            assistantSend(engine, destination(engine, conversation), UUID.randomUUID().toString(), "Make it bigger");
             assertEquals(List.of("thread-1", "thread-2"), started);
             assertEquals("thread-1", turns.get(2).getString("threadId"));
             notification(engine, "turn/completed", complete("thread-1", "turn-3"));
+
+            var beforeRestart = destination(engine, conversation);
+            Files.write(engine.processHomeForTest().toPath().resolve("auth.json"),
+                obj("tokens", obj("access_token", "fixture-token")).toString().getBytes(StandardCharsets.UTF_8));
+            engine.setTestAccountValidation(true);
+            assertThrows(ExecutionException.class, () ->
+                assistantSend(engine, beforeRestart, UUID.randomUUID().toString(), "Do not send after the identity changes"));
+            assertNotEquals("test-account", new String(Files.readAllBytes(activeAccount), StandardCharsets.UTF_8).trim());
+            assertEquals(3, turns.size());
+            engine.setTestAccountValidation(false);
+            Files.write(activeAccount, "test-account".getBytes(StandardCharsets.UTF_8));
 
             JSONObject oldAccount = destination(engine);
             Files.write(activeAccount, "another-account".getBytes(StandardCharsets.UTF_8));
             assertThrows(ExecutionException.class, () ->
                 assistantSend(engine, oldAccount, UUID.randomUUID().toString(), "Wrong account"));
+            assertThrows(ExecutionException.class, () -> destination(engine, conversation));
             assertEquals(3, turns.size());
             assertEquals("", destination(engine).getString("threadId"));
 
@@ -96,6 +120,7 @@ public class EngineAssistantTurnTest {
             handle(engine, "chat.send", obj("text", "Using a different account"));
             notification(engine, "turn/completed", complete("thread-1", "turn-4"));
             Files.write(activeAccount, "test-account".getBytes(StandardCharsets.UTF_8));
+            assertThrows(ExecutionException.class, () -> destination(engine, conversation));
             assertEquals("", destination(engine).getString("threadId"));
         } finally {
             engine.unobserve(observer);
@@ -120,17 +145,22 @@ public class EngineAssistantTurnTest {
     }
 
     private static JSONObject destination(Engine engine) throws Exception {
-        CompletableFuture<JSONObject> result = new CompletableFuture<>();
-        engine.assistantDestination(receive(result));
-        return result.get(5, TimeUnit.SECONDS);
+        return destination(engine, null);
     }
 
-    private static void assistantSend(Engine engine, JSONObject destination, String request, String text) throws Exception {
+    private static JSONObject destination(Engine engine, Engine.AssistantConversation conversation) throws Exception {
+        CompletableFuture<JSONObject> result = new CompletableFuture<>();
+        engine.assistantDestination(conversation, receive(result));
+        return result.get(5, TimeUnit.SECONDS).put("assistantFollowUp", conversation != null);
+    }
+
+    private static JSONObject assistantSend(Engine engine, JSONObject destination, String request, String text) throws Exception {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         engine.sendFromAssistant(obj("requestId", request, "text", text, "expectedThreadId", destination.getString("threadId"),
             "workspaceKey", destination.getJSONObject("workspace").getString("key"), "expectedTurnId", destination.getString("turnId"),
-            "assistantAccountKey", destination.getString("assistantAccountKey")), id -> false, receive(result));
-        result.get(5, TimeUnit.SECONDS);
+            "assistantAccountKey", destination.getString("assistantAccountKey"),
+            "assistantFollowUp", destination.getBoolean("assistantFollowUp")), id -> false, receive(result));
+        return result.get(5, TimeUnit.SECONDS);
     }
 
     private static void handle(Engine engine, String action, JSONObject args) throws Exception {

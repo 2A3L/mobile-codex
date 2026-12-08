@@ -76,6 +76,9 @@ public final class PhoneUseService extends AccessibilityService {
     static void failAssistantResult(String requestId, String error) {
         if (assistantResult != null) assistantResult.finish(requestId, "", error);
     }
+    static void acceptAssistantResult(String requestId, Engine.AssistantConversation conversation) {
+        if (assistantResult != null) assistantResult.accepted(requestId, conversation);
+    }
     static boolean launchAssistantApproval(String requestId, String approvalId) {
         return assistantResult != null && assistantResult.launchApproval(requestId, approvalId);
     }

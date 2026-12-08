@@ -39,9 +39,10 @@ final class AssistantResultPanel implements Engine.Ui {
     };
     private PhoneUseService overlay;
     private String requestId = "", text = "";
+    private Engine.AssistantConversation conversation;
     private boolean waiting, listening, hiddenForControl, watchingScreen;
     private LinearLayout card;
-    private TextView title, body, read;
+    private TextView title, body, read, followUp;
     private ScrollView scroll;
     private AlertDialog controlDialog;
     private BooleanSupplier controlClaim;
@@ -72,6 +73,7 @@ final class AssistantResultPanel implements Engine.Ui {
         speech.stop();
         requestId = id;
         text = "";
+        conversation = null;
         waiting = true;
         listening = false;
         hiddenForControl = false;
@@ -83,6 +85,10 @@ final class AssistantResultPanel implements Engine.Ui {
         }
         engine.observe(this);
         return true;
+    }
+
+    void accepted(String id, Engine.AssistantConversation conversation) {
+        if (waiting && requestId.equals(id)) this.conversation = conversation;
     }
 
     void listening(boolean active) {
@@ -115,6 +121,7 @@ final class AssistantResultPanel implements Engine.Ui {
         waiting = false;
         requestId = "";
         text = "";
+        conversation = null;
         speech.stop();
         remove();
         if (watchingScreen) {
@@ -239,6 +246,17 @@ final class AssistantResultPanel implements Engine.Ui {
         body.setText(text);
         scroll.setVisibility(waiting ? View.GONE : View.VISIBLE);
         read.setVisibility(waiting ? View.GONE : View.VISIBLE);
+        followUp.setVisibility(waiting || conversation == null ? View.GONE : View.VISIBLE);
+    }
+
+    private void followUp() {
+        if (overlay == null || card == null || !card.isAttachedToWindow() || waiting || conversation == null || !canPresent()) return;
+        try {
+            speech.stop();
+            overlay.startActivity(AssistantEntryActivity.followUpIntent(overlay, conversation));
+        } catch (SecurityException unavailable) {
+            android.widget.Toast.makeText(overlay, R.string.assistant_try_again, android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void remove() {
@@ -248,7 +266,7 @@ final class AssistantResultPanel implements Engine.Ui {
         } catch (IllegalArgumentException detached) { /* Android may remove the overlay when revoking its token. */ }
         finally {
             card = null;
-            title = body = read = null;
+            title = body = read = followUp = null;
             scroll = null;
         }
     }
@@ -293,6 +311,8 @@ final class AssistantResultPanel implements Engine.Ui {
             if (canPresent()) speech.speak(text);
         });
         header.addView(read);
+        followUp = button(R.string.assistant_follow_up, this::followUp);
+        header.addView(followUp);
         TextView dismiss = button(R.string.assistant_close_result, this::lock);
         dismiss.setContentDescription(dismiss.getText());
         dismiss.setText("×");
@@ -302,7 +322,9 @@ final class AssistantResultPanel implements Engine.Ui {
 
         scroll = new ScrollView(service) {
             @Override protected void onMeasure(int width, int height) {
-                super.onMeasure(width, MeasureSpec.makeMeasureSpec(dp(200), MeasureSpec.AT_MOST));
+                int maxHeight = MeasureSpec.getMode(height) == MeasureSpec.UNSPECIFIED ? dp(200)
+                    : Math.min(dp(200), MeasureSpec.getSize(height));
+                super.onMeasure(width, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
             }
         };
         body = new TextView(service);

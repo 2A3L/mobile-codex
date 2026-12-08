@@ -25,6 +25,8 @@
     <string name="assistant_local_card_control_paused">Phone control is paused while this assistant card is on screen.</string>
     <string name="assistant_write">Type instead</string>
     <string name="assistant_read_result">Read aloud</string>
+    <string name="assistant_follow_up">Continue speaking</string>
+    <string name="assistant_conversation_changed">This assistant conversation is no longer available.</string>
     <string name="assistant_close_result">Close assistant response</string>
     <string name="assistant_empty_result">The request ended without a response.</string>
 </resources>

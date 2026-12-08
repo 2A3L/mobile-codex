@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.speech.tts.TextToSpeech;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.TextView;
 import org.json.JSONObject;
@@ -81,6 +82,34 @@ public class AssistantResultPanelTest {
         assertNull(ReflectionHelpers.getField(panel, "card"));
         panel.listening(false);
         assertEquals("Keep this response", visibleText());
+    }
+
+    @Test public void onlyAnAcceptedReplyCanReopenItsConversationAndLockDisarmsTheButton() {
+        var conversation = new Engine.AssistantConversation("voice-thread", "voice-account");
+        panel.begin("expired");
+        panel.begin("current");
+        panel.accepted("expired", conversation);
+        reply("current", "A reply without an accepted request");
+        assertEquals(View.GONE, ReflectionHelpers.<TextView>getField(panel, "followUp").getVisibility());
+
+        panel.begin("accepted");
+        panel.accepted("accepted", conversation);
+        var button = ReflectionHelpers.<TextView>getField(panel, "followUp");
+        assertEquals(View.GONE, button.getVisibility());
+        reply("accepted", "A reply to continue");
+        assertEquals(View.VISIBLE, button.getVisibility());
+        button.performClick();
+        var app = Shadows.shadowOf(RuntimeEnvironment.getApplication());
+        Intent launch = app.getNextStartedActivity();
+        assertNotNull(launch);
+        Intent expected = AssistantEntryActivity.followUpIntent(service, conversation);
+        assertTrue(expected.filterEquals(launch));
+        for (String key : expected.getExtras().keySet())
+            assertEquals(expected.getStringExtra(key), launch.getStringExtra(key));
+
+        panel.lock();
+        button.performClick();
+        assertNull(app.getNextStartedActivity());
     }
 
     @Test public void authorizesControlOnlyFromTheVisibleCurrentRequest() throws Exception {
