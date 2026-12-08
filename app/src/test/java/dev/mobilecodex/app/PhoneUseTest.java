@@ -123,6 +123,32 @@ public class PhoneUseTest {
             assertThrows(IOException.class, () -> PhoneScreen.coordinate(obj("x", -1), "x", 400));
         } finally { root.recycle(); }
     }
+    @Test public void tapUsesTheObservedRowAndRejectsAReboundLabel() throws Exception {
+        AccessibilityNodeInfo root = itemOnScreen("", new Rect(0, 0, 400, 800));
+        AccessibilityNodeInfo row = itemOnScreen("", new Rect(0, 50, 400, 130));
+        AccessibilityNodeInfo label = itemOnScreen("Network and internet", new Rect(30, 70, 190, 110));
+        row.setClickable(true);
+        Shadows.shadowOf(root).addChild(row);
+        Shadows.shadowOf(row).addChild(label);
+        try (PhoneScreen screen = new PhoneScreen(root, 7, 400, 800)) {
+            assertSame(screen.nodes.get("n1"), screen.tapTarget("n2"));
+            screen.nodes.get("n2").setText("Reset preferences");
+            assertThrows(IOException.class, () -> screen.tapTarget("n2"));
+        } finally {
+            label.recycle();
+            row.recycle();
+            root.recycle();
+        }
+    }
+    private static AccessibilityNodeInfo itemOnScreen(String text, Rect bounds) {
+        AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain(new android.view.View(RuntimeEnvironment.getApplication()));
+        node.setPackageName("test.app");
+        node.setVisibleToUser(true);
+        node.setEnabled(true);
+        node.setText(text);
+        node.setBoundsInScreen(bounds);
+        return node;
+    }
     @Test public void overlayUpdatesKeepObservationButTargetChangesAndNewWindowsDiscardIt() throws Exception {
         PhoneUseService service = Robolectric.buildService(PhoneUseService.class).create().get();
         PhoneControlGate gate = ReflectionHelpers.getField(service, "gate");

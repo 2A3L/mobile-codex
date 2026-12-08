@@ -39,6 +39,8 @@ For ambient recognition, grant Android microphone permission and keep the chat v
 
 Actions return whether Android accepted the operation. They do not claim the requested task succeeded. The agent is instructed to inspect the resulting screen and verify the outcome. These tools coexist with the existing file tools, plugins, skills, MCP and shell runtime.
 
+For a tap on a visible label inside a clickable row, Mobile Codex can use the row from the same observation after checking that the label, parent chain and bounds still match. Take a fresh observation if the row changed before the tap.
+
 When Codex requests `mobile_delete` in a direct conversation, the app asks for approval. For a folder, it compares the names, identities and available metadata of its descendants again after approval. Detected changes require a fresh confirmation. Recursive review is limited to 10,000 entries, including the selected folder. For folders selected through Android's picker, the app needs a complete listing and the provider performs the final deletion.
 
 On Android 13 and later, a terminal or custom editor can expose keyboard input even when it lacks an editable accessibility node. Focus the intended editor and read a fresh screen. If `focusedTextInputAvailable` is true, send `insert_text` with that `snapshotId` and one line of text. This uses Android's keyboard connection to insert at the cursor or replace the selection. It sends no Enter or submit action. A focus change cancels the binding, and password editors are excluded. The same action works with the local `androidctl action` command.

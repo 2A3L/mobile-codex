@@ -493,7 +493,8 @@ public final class PhoneUseService extends AccessibilityService {
         }
         finally { root.recycle(); }
         if (!args.optString("nodeId").isEmpty()) {
-            AccessibilityNodeInfo node = screen.node(args.getString("nodeId"));
+            String nodeId = args.getString("nodeId");
+            AccessibilityNodeInfo node = action.equals("tap") ? screen.tapTarget(nodeId) : screen.node(nodeId);
             AccessibilityWindowInfo window = node.getWindow();
             if (window != null) {
                 try { if (window.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) throw new IOException(t("접근성 제어창은 사용자가 직접 조작합니다.")); }
@@ -510,6 +511,8 @@ public final class PhoneUseService extends AccessibilityService {
                 String text = args.getString("text"); if (text.length() > 50000) throw new IOException(t("입력할 텍스트가 너무 깁니다."));
                 arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
             }
+            if (future.isDone()) return;
+            new CliConsent(this, ticket).check();
             boolean accepted = node.performAction(nativeAction, arguments); invalidate();
             success(future, ticket, obj("accepted", accepted, "action", action, "verify", "mobile_phone_screen")); return;
         }

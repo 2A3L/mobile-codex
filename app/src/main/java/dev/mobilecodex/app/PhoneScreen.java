@@ -14,12 +14,14 @@ import static dev.mobilecodex.app.core.Json.*;
 /** Short-lived node references, never persisted. Coordinates and nodes share one observation. */
 final class PhoneScreen implements AutoCloseable {
     private record PendingNode(AccessibilityNodeInfo node, String parentId) {}
+    private record ObservedNode(JSONObject data, boolean clickable, boolean tapBoundary) {}
     final String id = UUID.randomUUID().toString();
     final long revision, capturedAt = SystemClock.uptimeMillis();
     final int width, height, windowId;
     final String packageName;
     final Map<String, AccessibilityNodeInfo> nodes = new LinkedHashMap<>();
     final Map<String, Rect> bounds = new HashMap<>();
+    private final Map<String, ObservedNode> visibleNodes = new HashMap<>();
     final JSONObject data;
     boolean passwordVisible, coordinateTargetsChanged;
     PhoneScreen(AccessibilityNodeInfo root, long revision, int width, int height) throws Exception {
@@ -38,7 +40,11 @@ final class PhoneScreen implements AutoCloseable {
                 Rect box = new Rect(); node.getBoundsInScreen(box); bounds.put(key, box);
                 boolean visible = node.isVisibleToUser(), password = node.isPassword();
                 passwordVisible |= password && visible;
-                if (visible) items.put(nodeData(key, pending.parentId(), node, box, password));
+                if (visible) {
+                    JSONObject observed = nodeData(key, pending.parentId(), node, box, password);
+                    items.put(observed);
+                    visibleNodes.put(key, new ObservedNode(observed, supportsClick(node), tapBoundary(node)));
+                }
                 String childParent = visible ? key : pending.parentId();
                 for (int i = 0; i < node.getChildCount(); i++) {
                     if (nodes.size() + queue.size() >= 600) { truncated = true; break; }
@@ -83,11 +89,59 @@ final class PhoneScreen implements AutoCloseable {
         if (!now.equals(bounds.get(id))) throw new IOException(t("화면 요소의 위치가 바뀌었습니다. 화면을 다시 읽어 주세요."));
         return node;
     }
+    AccessibilityNodeInfo tapTarget(String id) throws IOException {
+        AccessibilityNodeInfo label = node(id);
+        ObservedNode observed = visibleNodes.get(id);
+        Rect labelBounds = bounds.get(id);
+        if (observed == null || observed.clickable() || observed.tapBoundary() || labelBounds.isEmpty()
+                || (observed.data().optString("text").isBlank() && observed.data().optString("description").isBlank()))
+            return label;
+        requireSameTapNode(label, observed);
+        AccessibilityNodeInfo child = label;
+        String parentId = observed.data().optString("parentId");
+        while (!parentId.isEmpty()) {
+            ObservedNode parentObserved = visibleNodes.get(parentId);
+            String next = parentObserved.data().optString("parentId");
+            if (next.isEmpty() || parentObserved.tapBoundary()) break;
+            AccessibilityNodeInfo parent = node(parentId);
+            requireSameTapNode(parent, parentObserved);
+            AccessibilityNodeInfo currentParent = child.getParent();
+            try {
+                if (!parent.equals(currentParent) || !bounds.get(parentId).contains(labelBounds))
+                    throw changedTapTarget();
+            } finally { if (currentParent != null) currentParent.recycle(); }
+            if (parentObserved.clickable()) return parent;
+            child = parent;
+            parentId = next;
+        }
+        return label;
+    }
+    private void requireSameTapNode(AccessibilityNodeInfo node, ObservedNode observed) throws IOException {
+        JSONObject original = observed.data();
+        String viewId = original.isNull("viewId") ? "" : original.optString("viewId");
+        if (node.getWindowId() != windowId || !packageName.equals(value(node.getPackageName())) || !original.optBoolean("enabled")
+                || supportsClick(node) != observed.clickable() || tapBoundary(node) != observed.tapBoundary()
+                || !original.optString("text").equals(value(node.getText()))
+                || !original.optString("description").equals(value(node.getContentDescription()))
+                || !original.optString("class").equals(value(node.getClassName()))
+                || !viewId.equals(value(node.getViewIdResourceName()))
+                || original.optBoolean("checked") != node.isChecked())
+            throw changedTapTarget();
+    }
+    private static IOException changedTapTarget() {
+        return new IOException(t("화면 요소가 더 이상 유효하지 않습니다. 화면을 다시 읽어 주세요."));
+    }
+    private static boolean supportsClick(AccessibilityNodeInfo node) {
+        return node.isClickable() || node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+    }
+    private static boolean tapBoundary(AccessibilityNodeInfo node) {
+        return node.isEditable() || node.isPassword() || node.isScrollable() || node.getCollectionInfo() != null;
+    }
     static String value(CharSequence text) { if (text == null) return ""; String s = text.toString(); return s.substring(0, Math.min(s.length(), 1500)); }
     static float coordinate(JSONObject args, String name, int limit) throws Exception {
         double value = args.getDouble(name);
         if (!Double.isFinite(value) || value < 0 || value >= limit) throw new IOException(t("화면 밖 좌표입니다: ") + name);
         return (float)value;
     }
-    @Override public void close() { for (AccessibilityNodeInfo node : nodes.values()) node.recycle(); nodes.clear(); bounds.clear(); }
+    @Override public void close() { for (AccessibilityNodeInfo node : nodes.values()) node.recycle(); nodes.clear(); bounds.clear(); visibleNodes.clear(); }
 }
