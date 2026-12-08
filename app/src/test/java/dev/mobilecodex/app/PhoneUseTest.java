@@ -9,6 +9,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityRecord;
 import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.inputmethod.EditorInfo;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -48,6 +49,27 @@ public class PhoneUseTest {
         assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
         assertFalse(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         assertFalse(FocusedTextInput.passwordType(InputType.TYPE_NULL));
+    }
+
+    @Test @Config(sdk = 35) public void focusedEditorActionUsesDeclaredKeyboardOptions() {
+        EditorInfo editor = new EditorInfo();
+        editor.inputType = InputType.TYPE_NULL;
+        editor.imeOptions = EditorInfo.IME_ACTION_UNSPECIFIED | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        assertEquals("enter", FocusedTextInput.editorActionName(editor));
+        editor.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        assertEquals("enter", FocusedTextInput.editorActionName(editor));
+
+        editor.inputType = InputType.TYPE_CLASS_TEXT;
+        assertNull(FocusedTextInput.editorActionName(editor));
+        editor.imeOptions = EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        assertEquals("search", FocusedTextInput.editorActionName(editor));
+        editor.imeOptions |= EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        assertNull(FocusedTextInput.editorActionName(editor));
+        editor.imeOptions = EditorInfo.IME_ACTION_DONE;
+        assertEquals("done", FocusedTextInput.editorActionName(editor));
+        editor.actionLabel = "Custom action";
+        editor.actionId = EditorInfo.IME_ACTION_DONE;
+        assertNull(FocusedTextInput.editorActionName(editor));
     }
 
     @Test public void passwordNodesAreRedactedAndSuppressScreenshot() throws Exception {

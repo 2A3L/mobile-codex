@@ -1,6 +1,7 @@
 <resources>
     <string name="phone_focused_input_unavailable">확인한 입력란을 사용할 수 없거나 포커스가 바뀌었습니다. 화면을 다시 확인해 주세요.</string>
     <string name="phone_focused_input_invalid">제어 문자나 화면 요소 ID 없이 한 줄의 텍스트를 입력해 주세요.</string>
+    <string name="phone_focused_editor_action_invalid">텍스트나 화면 요소 ID 없이 포커스된 입력란에 표시된 동작을 지정해 주세요.</string>
     <string name="now_playing_service_label">Mobile Codex 재생 중인 미디어</string>
     <string name="now_playing_permission_required">현재 재생 중인 미디어를 확인하려면 Android 알림 접근 설정에서 Mobile Codex 재생 중인 미디어를 허용하세요.</string>
     <string name="phone_media_unavailable">Android 미디어 세션을 사용할 수 없습니다.</string>

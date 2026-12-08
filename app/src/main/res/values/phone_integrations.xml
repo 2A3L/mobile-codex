@@ -1,6 +1,7 @@
 <resources>
     <string name="phone_focused_input_unavailable">The observed text editor is unavailable or its focus changed. Check the screen again.</string>
     <string name="phone_focused_input_invalid">Provide one line of text without control characters or a node ID.</string>
+    <string name="phone_focused_editor_action_invalid">Provide the action shown for the focused editor, without text or a node ID.</string>
     <string name="now_playing_service_label">Mobile Codex playing media</string>
     <string name="now_playing_permission_required">Enable Mobile Codex playing media in Android notification access settings to identify what is playing.</string>
     <string name="phone_media_unavailable">Android media sessions are unavailable.</string>

@@ -64,7 +64,8 @@ final class AndroidPhoneCli implements Closeable {
         return obj("argv", new JSONArray().put("python3").put(script.getAbsolutePath())
                 .put("--socket").put(socketName).put("--session").put(session),
             "usage", "Append status, apps, screen, action or now-playing, then an optional JSON object matching that phone tool's arguments. "
-                + "screen excludes screenshots unless requested. This connection is scoped to the current turn.");
+                + "screen excludes screenshots unless requested. For a requested editor action use action with action=editor_action, "
+                + "the latest snapshotId and editorAction equal to focusedEditorAction on that screen. This connection is scoped to the current turn.");
     }
 
     private void accept(Dispatch dispatch) {

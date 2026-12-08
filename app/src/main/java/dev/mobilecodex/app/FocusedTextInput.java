@@ -90,6 +90,33 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
         connection.commitText(text, 1, null);
     }
 
+    String editorActionName() {
+        return editorActionName(editor);
+    }
+
+    static String editorActionName(EditorInfo editor) {
+        if (editor.actionLabel != null || editor.actionId != 0) return null;
+        int action = editor.imeOptions & EditorInfo.IME_MASK_ACTION;
+        if ((action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED)
+            && (editor.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_NULL) return "enter";
+        if ((editor.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return null;
+        return switch (action) {
+            case EditorInfo.IME_ACTION_GO -> "go";
+            case EditorInfo.IME_ACTION_SEARCH -> "search";
+            case EditorInfo.IME_ACTION_SEND -> "send";
+            case EditorInfo.IME_ACTION_NEXT -> "next";
+            case EditorInfo.IME_ACTION_DONE -> "done";
+            case EditorInfo.IME_ACTION_PREVIOUS -> "previous";
+            default -> null;
+        };
+    }
+
+    void performEditorAction(String action) {
+        // Use the captured editor connection because key events may reach a newly focused view.
+        if ("enter".equals(action)) connection.commitText("\n", 1, null);
+        else connection.performEditorAction(editor.imeOptions & EditorInfo.IME_MASK_ACTION);
+    }
+
     @Override public void close() {
         focus.recycle();
     }

@@ -17,7 +17,7 @@ Codex operates apps through Android AccessibilityService and uses Android intent
 | `mobile_phone_status` | Connection, current consent and screenshot capability; can explain setup while disarmed |
 | `mobile_phone_apps` | Launchable app labels and package names, using launcher-intent package visibility |
 | `mobile_phone_screen` | Current app/window, visible node labels and ids, bounds, physical pixel size, snapshot id; optional JPEG screenshot on Android 11+ |
-| `mobile_phone_action` | Tap/long press by node or coordinates; replace text in a node or insert text in the focused editor; forward/backward node scroll; swipe; back/home/recents/notifications/quick settings; open an app by package |
+| `mobile_phone_action` | Tap/long press by node or coordinates; replace node text; type or invoke an action in the focused editor; scroll or swipe; back/home/recents/notifications/quick settings; open an app by package |
 | `mobile_phone_compose_email` | Bring up a prefilled draft in an installed email app for review and sending |
 | `mobile_phone_play_audio` | Open an audio file from a folder selected by the user in an Android player |
 | `mobile_phone_open_music` | Launch an Android music app |
@@ -36,6 +36,8 @@ For ambient recognition, grant Android microphone permission and keep the chat v
 Actions return whether Android accepted the operation. They do not claim the requested task succeeded. The agent is instructed to inspect the resulting screen and verify the outcome. These tools coexist with the existing file tools, plugins, skills, MCP and shell runtime.
 
 On Android 13 and later, a terminal or custom editor can expose keyboard input even when it lacks an editable accessibility node. Focus the intended editor and read a fresh screen. If `focusedTextInputAvailable` is true, send `insert_text` with that `snapshotId` and one line of text. This uses Android's keyboard connection to insert at the cursor or replace the selection. It sends no Enter or submit action. A focus change cancels the binding, and password editors are excluded. The same action works with the local `androidctl action` command.
+
+Read the screen again after typing. If the task calls for submitting or invoking an editor action, use `editor_action` with the fresh `snapshotId` and the exact `focusedEditorAction` as `editorAction`. A raw editor can report `enter`, which delivers one newline through the captured connection. A standard editor can report an action such as `search`, `next` or `done`. Check the result on screen after dispatch. This action is also available through `androidctl action`.
 
 ## Behavior and boundaries
 

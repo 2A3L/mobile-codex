@@ -386,6 +386,7 @@ public final class PhoneUseService extends AccessibilityService {
         finally { root.recycle(); }
         PhoneScreen captured = screen;
         captured.data.put("focusedTextInputAvailable", focusedTextInput != null);
+        if (focusedTextInput != null) captured.data.put("focusedEditorAction", focusedTextInput.editorActionName());
         Boolean mediaActive = PhoneIntegrations.deviceMediaActive(this);
         if (mediaActive != null) captured.data.put("deviceMediaActive", mediaActive);
         Rect overlay = stopBounds();
@@ -451,8 +452,8 @@ public final class PhoneUseService extends AccessibilityService {
             requireDefaultDisplay(root);
             screen.requireFresh(args.optString("snapshotId"), revision, root.getWindowId(),
                 PhoneScreen.value(root.getPackageName()), metrics.widthPixels, metrics.heightPixels);
-            if (action.equals("insert_text")) {
-                insertFocusedText(args, root, ticket, future);
+            if (action.equals("insert_text") || action.equals("editor_action")) {
+                actOnFocusedEditor(action, args, root, ticket, future);
                 return;
             }
         }
@@ -504,19 +505,29 @@ public final class PhoneUseService extends AccessibilityService {
         invalidate(); if (!dispatched) success(future, ticket, obj("accepted", false, "action", action));
     }
 
-    private void insertFocusedText(JSONObject args, AccessibilityNodeInfo root, long ticket, CompletableFuture<JSONObject> future) throws Exception {
+    private void actOnFocusedEditor(String action, JSONObject args, AccessibilityNodeInfo root, long ticket,
+                                    CompletableFuture<JSONObject> future) throws Exception {
         if (Build.VERSION.SDK_INT < 33 || focusedTextInput == null || !focusedTextInput.stillFocused(this, root))
             throw new IOException(getString(R.string.phone_focused_input_unavailable));
-        if (args.has("nodeId") || !(args.opt("text") instanceof String text) || !isFocusedInputText(text))
-            throw new IOException(getString(R.string.phone_focused_input_invalid));
+        String text = null, editorAction = null;
+        if (action.equals("insert_text")) {
+            if (args.has("nodeId") || args.has("editorAction") || !(args.opt("text") instanceof String input) || !isFocusedInputText(input))
+                throw new IOException(getString(R.string.phone_focused_input_invalid));
+            text = input;
+        } else {
+            editorAction = focusedTextInput.editorActionName();
+            if (args.has("nodeId") || args.has("text") || editorAction == null || !editorAction.equals(args.opt("editorAction")))
+                throw new IOException(getString(R.string.phone_focused_editor_action_invalid));
+        }
         synchronized (this) {
             if (future.isDone()) return;
             gate.check(ticket);
             requireUnlocked();
-            focusedTextInput.insert(text);
+            if (text != null) focusedTextInput.insert(text);
+            else focusedTextInput.performEditorAction(editorAction);
         }
         invalidate();
-        success(future, ticket, obj("accepted", true, "status", "dispatched", "action", "insert_text", "verify", "mobile_phone_screen"));
+        success(future, ticket, obj("accepted", true, "status", "dispatched", "action", action, "verify", "mobile_phone_screen"));
     }
 
     static boolean isFocusedInputText(String text) {
