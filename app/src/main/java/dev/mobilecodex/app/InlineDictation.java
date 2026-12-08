@@ -35,6 +35,7 @@ final class InlineDictation {
     }
     boolean waitingPermission() { return phase.equals("permission"); }
     boolean busy() { return !phase.equals("idle"); }
+    boolean processingResult() { return phase.equals("transcribing"); }
     JSONObject snapshot() { return obj("phase", phase, "partial", partial, "level", level, "elapsedMs", started == 0 ? 0 : SystemClock.elapsedRealtime() - started); }
     private void emit() { events.accept(snapshot()); }
     void start() {

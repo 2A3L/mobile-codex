@@ -116,7 +116,7 @@ public class AssistantEntryActivityTest {
     }
 
     @Test @Config(application = MobileCodexApp.class)
-    public void coldAccountRestoreBindsAnEarlyVoiceResultToTheRestoredProfile() throws Exception {
+    public void coldAccountRestoreWaitsForFocusAndBindsTheVoiceResultToTheRestoredProfile() throws Exception {
         MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
         Engine engine = app.engine();
         configureRecognizer(app);
@@ -147,8 +147,10 @@ public class AssistantEntryActivityTest {
             var speech = Shadows.shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer());
             speech.triggerOnReadyForSpeech(new Bundle());
             speech.triggerOnResults(recognized("Escribe el texto de prueba"));
+            activity.windowFocusChanged(false);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertTrue(turns.isEmpty());
+            assertFalse(activity.get().isFinishing());
 
             releaseAccount.countDown();
             drain(engine);
@@ -157,9 +159,39 @@ public class AssistantEntryActivityTest {
             assertFalse(restored.isBlank());
             JSONObject destination = ReflectionHelpers.getField(activity.get(), "destination");
             assertEquals(restored, destination.getString("assistantAccountKey"));
+            assertTrue(turns.isEmpty());
+            activity.windowFocusChanged(true);
+            drain(engine);
             assertEquals(List.of("Escribe el texto de prueba"), turns);
         } finally {
             releaseAccount.countDown();
+            activity.pause().stop().destroy();
+            engine.io.shutdownNow();
+        }
+    }
+
+    @Test @Config(application = MobileCodexApp.class)
+    public void finalRecognitionWhileTemporarilyUnfocusedWaitsForFocusAndSendsOnce() throws Exception {
+        MobileCodexApp app = (MobileCodexApp) RuntimeEnvironment.getApplication();
+        Engine engine = app.engine();
+        List<String> turns = new ArrayList<>();
+        configureVoiceFixture(app, turns);
+
+        var activity = Robolectric.buildActivity(AssistantEntryActivity.class, new Intent(Intent.ACTION_ASSIST)).setup();
+        try {
+            var speech = beginListening(activity, engine);
+            speech.triggerOnEndOfSpeech();
+            activity.windowFocusChanged(false);
+            speech.triggerOnResults(recognized("Abre Ajustes"));
+            drain(engine);
+            assertFalse(activity.get().isFinishing());
+            assertTrue(turns.isEmpty());
+
+            activity.windowFocusChanged(true);
+            activity.windowFocusChanged(true);
+            drain(engine);
+            assertEquals(List.of("Abre Ajustes"), turns);
+        } finally {
             activity.pause().stop().destroy();
             engine.io.shutdownNow();
         }

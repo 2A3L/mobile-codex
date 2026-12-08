@@ -87,6 +87,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         resumed = true;
         if (!localReplyRequest.isEmpty() || !localReply.isEmpty()) visibleLocalCard = this;
         listenWhenFocused();
+        sendWhenReady();
         presentLocalApproval();
         if (readReplyOnFocus) speakLocalReply();
     }
@@ -132,10 +133,13 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         super.onWindowFocusChanged(focused);
         if (focused) {
             listenWhenFocused();
+            sendWhenReady();
             presentLocalApproval();
             if (readReplyOnFocus) speakLocalReply();
         }
-        else if (dictation != null && (dictation.busy() || !transcript.isEmpty()) && !isFinishing()) finish();
+        else if (dictation != null && !isFinishing() && (dictation.busy() || !transcript.isEmpty())) {
+            if (!unlocked() || (dictation.busy() && !dictation.processingResult())) finish();
+        }
     }
 
     private void listenWhenFocused() {
@@ -190,7 +194,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         if (isFinishing() || !resumed) return;
         if (!error.isEmpty()) { showError(error); return; }
         if (text.isBlank()) return;
-        if (!hasWindowFocus() || !unlocked()) { finish(); return; }
+        if (!unlocked()) { finish(); return; }
         transcript = text;
         status.setText(R.string.assistant_processing);
         sendWhenReady();
@@ -198,6 +202,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
 
     private void sendWhenReady() {
         if (destination == null || transcript.isBlank() || !resumed || !hasWindowFocus() || isFinishing()) return;
+        if (!unlocked()) { finish(); return; }
         JSONObject workspace = destination.optJSONObject("workspace");
         String requestId = UUID.randomUUID().toString();
         JSONObject args = obj("requestId", requestId, "text", transcript, "expectedThreadId", destination.optString("threadId"),

@@ -12,6 +12,8 @@ Codex operates apps through Android AccessibilityService and uses Android intent
 
 If the assistant finishes while another dictation is active, its reply waits until listening ends before it is read aloud. Sending a new voice request, closing the reply card or locking the phone discards the deferred reading.
 
+After speech ends, a system window can temporarily cover the assistant while Android finishes recognition or the account loads. The spoken request waits for the unlocked assistant card to regain focus. If you leave the assistant or lock the phone while it is still waiting, the request is discarded.
+
 ## Tools
 
 | Tool | Result |
