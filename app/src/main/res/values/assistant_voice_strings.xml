@@ -18,6 +18,9 @@
     <string name="assistant_starting">Starting microphone…</string>
     <string name="assistant_listening">Listening…</string>
     <string name="assistant_processing">Processing…</string>
+    <string name="assistant_stop_task">Stop task</string>
+    <string name="assistant_stopping">Stopping…</string>
+    <string name="assistant_stop_failed">Could not stop the task. Try again.</string>
     <string name="assistant_try_again">Voice unavailable</string>
     <string name="assistant_mic_denied">Allow microphone access to speak to Codex.</string>
     <string name="assistant_cancel">Cancel voice request</string>

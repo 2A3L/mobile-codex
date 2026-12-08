@@ -18,6 +18,9 @@
     <string name="assistant_starting">Abriendo el micrófono…</string>
     <string name="assistant_listening">Escuchando…</string>
     <string name="assistant_processing">Procesando…</string>
+    <string name="assistant_stop_task">Detener tarea</string>
+    <string name="assistant_stopping">Deteniendo…</string>
+    <string name="assistant_stop_failed">No se pudo detener la tarea. Inténtalo de nuevo.</string>
     <string name="assistant_try_again">Voz no disponible</string>
     <string name="assistant_mic_denied">Permite el acceso al micrófono para hablar con Codex.</string>
     <string name="assistant_cancel">Cancelar petición de voz</string>

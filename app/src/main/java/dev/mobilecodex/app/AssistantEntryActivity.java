@@ -42,7 +42,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     private int destinationLookup;
     private boolean resumed, requested, askingPermission, resultPaused;
     private boolean readReplyOnFocus;
-    private TextView status, words, control, keyboard, replay, followUp;
+    private TextView status, words, control, keyboard, replay, followUp, stop;
     private VoiceMeter meter;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -123,6 +123,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         engine.unobserve(this);
         replay.setVisibility(View.GONE);
         followUp.setVisibility(View.GONE);
+        stop.setVisibility(View.GONE);
         destination = null;
         destinationLookup++;
         requested = false;
@@ -232,7 +233,23 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
             return true;
         }, (value, error) -> runOnUiThread(() -> {
             if (error != null) showLocalReply(requestId, errorText(error));
-            else if (requestId.equals(localReplyRequest)) localConversation = Engine.AssistantConversation.from(value);
+            else if (requestId.equals(localReplyRequest)) {
+                localConversation = Engine.AssistantConversation.from(value);
+                stop.setVisibility(View.VISIBLE);
+            }
+        }));
+    }
+
+    private void stopLocalTask() {
+        if (localReplyRequest.isEmpty() || !stop.isShown() || !canSpeakLocalReply() || isFinishing()) return;
+        String requestId = localReplyRequest;
+        stop.setVisibility(View.GONE);
+        status.setText(R.string.assistant_stopping);
+        engine.stopAssistant(requestId, (value, error) -> runOnUiThread(() -> {
+            if (isFinishing() || !requestId.equals(localReplyRequest) || (error == null && value.optBoolean("ok"))) return;
+            status.setText(R.string.assistant_processing);
+            stop.setVisibility(View.VISIBLE);
+            Toast.makeText(this, R.string.assistant_stop_failed, Toast.LENGTH_SHORT).show();
         }));
     }
 
@@ -261,6 +278,7 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         if (isFinishing() || isDestroyed() || requestId.isEmpty() || !localReplyRequest.equals(requestId)) return;
         localReplyRequest = "";
         localApprovalId = "";
+        stop.setVisibility(View.GONE);
         engine.unobserve(this);
         localReply = reply.isBlank() ? getString(R.string.assistant_empty_result) : reply;
         status.setText("Codex");
@@ -457,6 +475,9 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
         });
         followUp.setVisibility(View.GONE);
         replyActions.addView(followUp);
+        stop = button(R.string.assistant_stop_task, this::stopLocalTask);
+        stop.setVisibility(View.GONE);
+        replyActions.addView(stop);
         card.addView(replyActions);
         control = button(R.string.assistant_enable_control, this::requestControl);
         control.setVisibility(PhoneUseService.status(this).optBoolean("enabled") ? View.GONE : View.VISIBLE);

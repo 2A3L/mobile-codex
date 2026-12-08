@@ -11,16 +11,20 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import dev.mobilecodex.app.core.PhoneToolCatalog;
+import dev.mobilecodex.app.core.RpcClient;
 
 import static dev.mobilecodex.app.core.Json.obj;
 import static org.junit.Assert.*;
@@ -202,6 +206,63 @@ public class EngineAssistantTurnTest {
         } finally {
             engine.io.shutdownNow();
         }
+    }
+
+    @Test public void nativeStopRevokesQueuedActionsAndInterruptsOnlyTheAcceptedVoiceRequest() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        Engine engine = new Engine(app);
+        Files.write(app.getFilesDir().toPath().resolve("account-profiles/active"), "test-account".getBytes(StandardCharsets.UTF_8));
+        ReflectionHelpers.setField(engine, "account", obj("type", "chatgpt"));
+        List<JSONObject> interrupts = new ArrayList<>();
+        engine.setTestTransport((method, args) -> switch (method) {
+            case "thread/start" -> obj("thread", obj("id", "remote-voice"));
+            case "turn/start" -> obj("turn", obj("id", "turn-voice"));
+            case "turn/steer" -> obj();
+            case "turn/interrupt" -> { interrupts.add(args); yield obj(); }
+            default -> throw new AssertionError(method);
+        });
+        var release = new CountDownLatch(1);
+        try (var connection = new RpcClient(InputStream.nullInputStream(), OutputStream.nullOutputStream(), null)) {
+            ReflectionHelpers.setField(engine, "rpc", connection);
+            String previous = UUID.randomUUID().toString(), current = UUID.randomUUID().toString();
+            assistantSend(engine, destination(engine), previous, "Open Settings");
+            assistantSend(engine, destination(engine), current, "Open the network page");
+            assertFalse(engine.isForegroundAssistant(previous));
+            assertTrue(engine.isForegroundAssistant(current));
+            handle(engine, "chat.new", obj());
+            assertFalse(engine.isForegroundAssistant(current));
+            Object assistant = ReflectionHelpers.getField(engine, "assistantTurn");
+            Object phoneTurn = ReflectionHelpers.getField(assistant, "phoneTurn");
+            var open = Engine.class.getDeclaredMethod("phoneTurnOpen", phoneTurn.getClass());
+            open.setAccessible(true);
+            assertEquals(true, open.invoke(engine, phoneTurn));
+
+            var blocked = new CountDownLatch(1);
+            engine.io.submit(() -> { blocked.countDown(); return release.await(5, TimeUnit.SECONDS); });
+            assertTrue(blocked.await(5, TimeUnit.SECONDS));
+            assertFalse(stopAssistant(engine, previous).get(5, TimeUnit.SECONDS).getBoolean("ok"));
+            assertEquals(true, open.invoke(engine, phoneTurn));
+            var stopped = stopAssistant(engine, current);
+            var duplicate = stopAssistant(engine, current);
+            assertFalse(stopped.isDone());
+            assertEquals(false, open.invoke(engine, phoneTurn));
+            assertTrue(interrupts.isEmpty());
+            release.countDown();
+
+            assertTrue(stopped.get(5, TimeUnit.SECONDS).getBoolean("ok"));
+            assertTrue(duplicate.get(5, TimeUnit.SECONDS).getBoolean("ok"));
+            assertEquals(1, interrupts.size());
+            assertEquals("remote-voice", interrupts.get(0).getString("threadId"));
+            assertEquals("turn-voice", interrupts.get(0).getString("turnId"));
+            notification(engine, "turn/completed", obj("threadId", "remote-voice", "turn", obj("id", "turn-voice", "status", "interrupted")));
+            assertFalse(stopAssistant(engine, current).get(5, TimeUnit.SECONDS).getBoolean("ok"));
+        } finally { release.countDown(); engine.io.shutdownNow(); }
+    }
+
+    private static CompletableFuture<JSONObject> stopAssistant(Engine engine, String request) {
+        CompletableFuture<JSONObject> result = new CompletableFuture<>();
+        engine.stopAssistant(request, receive(result));
+        return result;
     }
 
     private static JSONObject message(String thread, String turn, String id, String phase, String text) {

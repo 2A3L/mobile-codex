@@ -245,7 +245,11 @@ public final class PhoneUseService extends AccessibilityService {
         Button button = new Button(this); button.setText(t("휴대폰 제어 중지")); button.setTextSize(13);
         button.setTextColor(Color.WHITE); button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(125, 37, 37)));
         button.setContentDescription(t("Codex의 휴대폰 제어 즉시 중지"));
-        button.setOnClickListener(v -> stopControl());
+        button.setOnClickListener(v -> {
+            if (v != stopButton || !gate.enabled()) return;
+            stopControl();
+            if (assistantResult != null) assistantResult.stopForegroundTask();
+        });
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);

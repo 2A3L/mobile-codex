@@ -40,9 +40,9 @@ final class AssistantResultPanel implements Engine.Ui {
     private PhoneUseService overlay;
     private String requestId = "", text = "";
     private Engine.AssistantConversation conversation;
-    private boolean waiting, listening, hiddenForControl, watchingScreen, readReplyWhenAvailable;
+    private boolean waiting, stopping, listening, hiddenForControl, watchingScreen, readReplyWhenAvailable;
     private LinearLayout card;
-    private TextView title, body, read, followUp;
+    private TextView title, body, read, followUp, stop;
     private ScrollView scroll;
     private AlertDialog controlDialog;
     private BooleanSupplier controlClaim;
@@ -75,6 +75,7 @@ final class AssistantResultPanel implements Engine.Ui {
         text = "";
         conversation = null;
         waiting = true;
+        stopping = false;
         listening = false;
         hiddenForControl = false;
         readReplyWhenAvailable = false;
@@ -89,7 +90,29 @@ final class AssistantResultPanel implements Engine.Ui {
     }
 
     void accepted(String id, Engine.AssistantConversation conversation) {
-        if (waiting && requestId.equals(id)) this.conversation = conversation;
+        if (waiting && requestId.equals(id)) {
+            this.conversation = conversation;
+            render();
+        }
+    }
+
+    void stopForegroundTask() {
+        if (engine.isForegroundAssistant(requestId)) stopTask();
+    }
+
+    private void stopTask() {
+        if (!waiting || conversation == null || stopping || !canPresent()) return;
+        String id = requestId;
+        stopping = true;
+        render();
+        engine.stopAssistant(id, (value, error) -> main.post(() -> {
+            if (!waiting || !requestId.equals(id) || (error == null && value.optBoolean("ok"))) return;
+            stopping = false;
+            hiddenForControl = false;
+            render();
+            if (card != null) android.widget.Toast.makeText(card.getContext(), R.string.assistant_stop_failed,
+                android.widget.Toast.LENGTH_SHORT).show();
+        }));
     }
 
     void listening(boolean active) {
@@ -250,12 +273,13 @@ final class AssistantResultPanel implements Engine.Ui {
             try { attach(); }
             catch (WindowManager.BadTokenException unavailable) { remove(); return; }
         }
-        if (waiting) title.setText(R.string.assistant_processing);
+        if (waiting) title.setText(stopping ? R.string.assistant_stopping : R.string.assistant_processing);
         else title.setText("Codex");
         body.setText(text);
         scroll.setVisibility(waiting ? View.GONE : View.VISIBLE);
         read.setVisibility(waiting ? View.GONE : View.VISIBLE);
         followUp.setVisibility(waiting || conversation == null ? View.GONE : View.VISIBLE);
+        stop.setVisibility(waiting && conversation != null && !stopping ? View.VISIBLE : View.GONE);
     }
 
     private void followUp() {
@@ -275,14 +299,14 @@ final class AssistantResultPanel implements Engine.Ui {
         } catch (IllegalArgumentException detached) { /* Android may remove the overlay when revoking its token. */ }
         finally {
             card = null;
-            title = body = read = followUp = null;
+            title = body = read = followUp = stop = null;
             scroll = null;
         }
     }
 
     private int dp(int value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
 
-    private TextView button(int label, Runnable action) {
+    private TextView button(int label, View.OnClickListener action) {
         TextView button = new TextView(overlay);
         button.setText(label);
         button.setGravity(Gravity.CENTER);
@@ -292,7 +316,7 @@ final class AssistantResultPanel implements Engine.Ui {
         button.setMinHeight(dp(48));
         button.setPadding(dp(10), 0, dp(10), 0);
         button.setFocusable(true);
-        button.setOnClickListener(view -> action.run());
+        button.setOnClickListener(action);
         return button;
     }
 
@@ -316,13 +340,17 @@ final class AssistantResultPanel implements Engine.Ui {
         title.setTextColor(0xff93ebd4);
         title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        read = button(R.string.assistant_read_result, () -> {
+        read = button(R.string.assistant_read_result, view -> {
             if (canPresent()) speech.speak(text);
         });
         header.addView(read);
-        followUp = button(R.string.assistant_follow_up, this::followUp);
+        followUp = button(R.string.assistant_follow_up, view -> followUp());
         header.addView(followUp);
-        TextView dismiss = button(R.string.assistant_close_result, this::lock);
+        stop = button(R.string.assistant_stop_task, view -> {
+            if (view == stop && view.isAttachedToWindow() && view.isShown()) stopTask();
+        });
+        header.addView(stop);
+        TextView dismiss = button(R.string.assistant_close_result, view -> lock());
         dismiss.setContentDescription(dismiss.getText());
         dismiss.setText("×");
         dismiss.setTextSize(24);

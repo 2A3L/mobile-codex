@@ -131,14 +131,19 @@ public final class Engine {
     private AssistantControlPrompt assistantControlPrompt = PhoneUseService::requestAssistantControl;
     private static final class AssistantTurn {
         final String requestId, localThread, remoteThread, turnId;
+        final PhoneTurn phoneTurn;
         final AssistantApprovalLauncher approvalLauncher;
         final Map<String, JSONArray> fileChanges = new LinkedHashMap<>();
         String response = "";
         boolean finalAnswer;
         boolean controlRequested;
         volatile boolean approvalsRevoked;
-        AssistantTurn(String requestId, String localThread, String remoteThread, String turnId, AssistantApprovalLauncher launcher) {
+        volatile boolean stopping;
+        boolean interruptSent;
+        AssistantTurn(String requestId, String localThread, String remoteThread, String turnId, RpcClient connection,
+                AssistantApprovalLauncher launcher) {
             this.requestId = requestId; this.localThread = localThread; this.remoteThread = remoteThread; this.turnId = turnId;
+            phoneTurn = new PhoneTurn(connection, remoteThread, turnId);
             approvalLauncher = launcher;
         }
         boolean matches(String remote, String turn) { return remoteThread.equals(remote) && turnId.equals(turn); }
@@ -450,6 +455,8 @@ public final class Engine {
     private void requireAssistantTurnAvailable() throws IOException {
         if (loginInProgress || !processHome.equals(codexHome.root()))
             throw new IOException("Finish signing in before using the assistant.");
+        if (assistantTurn != null && assistantTurn.stopping)
+            throw new IOException(context.getString(R.string.assistant_stopping));
         if (!liveRemote.isBlank() || group != null || runningTurns.size() > 1 || (hasRunningTurns() &&
                 (assistantTurn == null || !assistantTurn.localThread.equals(threadId) || !assistantTurn.turnId.equals(turnId))))
             throw new IOException("Wait for the other conversation to finish before using the assistant.");
@@ -480,7 +487,7 @@ public final class Engine {
                 else send(message, "", "", null, null, null, null, false, args);
                 if (turnId.isBlank() || activeCodexThreadId().isBlank()) throw new IOException("The assistant turn did not start.");
                 AssistantTurn previous = assistantTurn;
-                assistantTurn = new AssistantTurn(requestId, threadId, activeCodexThreadId(), turnId, approvalLauncher);
+                assistantTurn = new AssistantTurn(requestId, threadId, activeCodexThreadId(), turnId, rpc, approvalLauncher);
                 if (previous != null && previous.matches(assistantTurn.remoteThread, turnId))
                     assistantTurn.controlRequested = previous.controlRequested;
                 String confirmedAccount = accountProfiles.activeKey();
@@ -488,6 +495,37 @@ public final class Engine {
                     context.getSharedPreferences("assistant-threads", 0).edit().putString(confirmedAccount, threadId).apply();
                 reply.complete(obj("ok", true, "threadId", threadId, "assistantAccountKey", confirmedAccount), null);
             } catch (Exception e) { reply.complete(null, unwrap(e)); }
+        });
+    }
+    boolean isForegroundAssistant(String requestId) {
+        AssistantTurn current = assistantTurn;
+        return current != null && current.requestId.equals(requestId) && current.phoneTurn.equals(foregroundPhoneTurn);
+    }
+
+    void stopAssistant(String requestId, Reply reply) {
+        AssistantTurn target = assistantTurn;
+        if (target == null || !target.requestId.equals(requestId)) { reply.complete(obj("ok", false), null); return; }
+        // Revoke before waiting behind any phone tool that is already on the I/O queue.
+        target.stopping = true;
+        target.approvalsRevoked = true;
+        cancelAssistantApproval(requestId);
+        AssistantControl control = assistantControl;
+        if (control != null && control.turn == target) cancelAssistantControl(control);
+        io.execute(() -> {
+            try {
+                if (assistantTurn != target || target.phoneTurn.connection() != rpc ||
+                        !target.turnId.equals(runningTurns.get(target.localThread))) {
+                    reply.complete(obj("ok", false), null);
+                    return;
+                }
+                if (!target.interruptSent) {
+                    armedChatQueues.remove(target.localThread);
+                    declineQueuedAssistantServerRequests();
+                    interruptCodexTurn(target.remoteThread, target.turnId);
+                    target.interruptSent = true;
+                }
+                reply.complete(obj("ok", true), null);
+            } catch (Exception failure) { reply.complete(null, unwrap(failure)); }
         });
     }
     private void finishAssistantTurn(String error) {
@@ -3169,6 +3207,8 @@ public final class Engine {
                 return;
             }
             String requestThreadId = localIdForCodexThread(p.optString("threadId"));
+            if (stoppingAssistant(new PhoneTurn(connection, p.optString("threadId"), p.optString("turnId"))))
+                throw new IOException("The assistant task is stopping.");
             JSONObject requestSession = session(requestThreadId);
             if (requestSession == null) throw new IOException(t("대화 작업을 찾을 수 없습니다."));
             String requestWorkspaceKey = requestSession.optString("workspaceKey");
@@ -3344,7 +3384,12 @@ public final class Engine {
         return PhoneUseService.status(context).put("externalIntegrations", ExternalPhoneActions.status(context));
     }
     private boolean phoneTurnOpen(PhoneTurn command) {
-        return command.connection() != null && !command.connection().isClosed() && !stoppedPhoneTurns.contains(command);
+        return command.connection() != null && !command.connection().isClosed() && !stoppedPhoneTurns.contains(command)
+            && !stoppingAssistant(command);
+    }
+    private boolean stoppingAssistant(PhoneTurn command) {
+        AssistantTurn current = assistantTurn;
+        return current != null && current.stopping && current.phoneTurn.equals(command);
     }
     private boolean inPhoneTurn(PhoneTurn command, String local) {
         return command.connection() == rpc && phoneTurnOpen(command) && !command.turn().isBlank()

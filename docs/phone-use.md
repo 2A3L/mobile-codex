@@ -14,6 +14,8 @@ If the assistant finishes while another dictation is active, its reply waits unt
 
 After speech ends, a system window can temporarily cover the assistant while Android finishes recognition or the account loads. The spoken request waits for the unlocked assistant card to regain focus. If you leave the assistant or lock the phone while it is still waiting, the request is discarded.
 
+Once the assistant starts the voice task, **Stop task** on its card requests interruption. This button also works on the local voice card when Accessibility is unavailable. The floating **Stop phone control** button turns off device control and interrupts the voice task when it belongs to the selected Codex conversation. The card reports the result when the turn ends. An action already dispatched may finish.
+
 ## Tools
 
 | Tool | Result |
