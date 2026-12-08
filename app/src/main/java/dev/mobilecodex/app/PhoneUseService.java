@@ -298,6 +298,7 @@ public final class PhoneUseService extends AccessibilityService {
             if (service != instance) throw new IOException("Android Accessibility disconnected.");
             service.gate.check(ticket);
             service.requireUnlocked();
+            service.gate.check(ticket);
         }
         JSONObject execute(String tool, JSONObject args, long deadline, BooleanSupplier connected) throws Exception {
             return service.execute(tool, args, ticket, deadline, connected);
@@ -306,6 +307,7 @@ public final class PhoneUseService extends AccessibilityService {
             return service.postTool("mobile_phone_screen", args, ticket, deadline, connected);
         }
     }
+    @FunctionalInterface interface ActionPermission { void check() throws IOException; }
 
     static CliConsent cliConsent() throws IOException {
         PhoneUseService service = instance;
@@ -350,28 +352,28 @@ public final class PhoneUseService extends AccessibilityService {
             try {
                 if (future.isDone()) return;
                 if (SystemClock.elapsedRealtime() >= deadline) throw new IOException("The Android command timed out.");
-                if (!connected.getAsBoolean()) throw new IOException("The Codex connection ended before the Android command ran.");
+                if (!connected.getAsBoolean()) throw new IOException("The Android command was cancelled before dispatch.");
                 new CliConsent(this, ticket).check();
                 if (assistantResult != null &&
                     (tool.equals("mobile_phone_screen") || tool.equals("mobile_phone_action")))
                     assistantResult.hideWhileActing();
+                ActionPermission permission = () -> {
+                    requireAutomationView();
+                    new CliConsent(this, ticket).check();
+                    if (future.isDone() || SystemClock.elapsedRealtime() >= deadline || !connected.getAsBoolean())
+                        throw new IOException("The Android command was cancelled before dispatch.");
+                };
                 switch (tool) {
                     case "mobile_phone_apps" -> success(future, ticket, apps());
                     case "mobile_phone_screen" -> observe(args, ticket, deadline, connected, future);
-                    case "mobile_phone_action" -> act(args, ticket, future);
+                    case "mobile_phone_action" -> act(args, ticket, future, permission);
                     case "mobile_phone_now_playing" -> success(future, ticket, nowPlaying(this, args));
                     case "mobile_phone_play_audio" -> {
                         requireAutomationView();
                         Intent intent = PhoneIntegrations.audioIntent(this, args.getString("contentUri"));
                         invalidate();
                         CliConsent consent = new CliConsent(this, ticket);
-                        AudioPlaybackService.StartPermission permission = () -> {
-                            consent.check();
-                            requireAutomationView();
-                            if (future.isDone() || !connected.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline)
-                                throw new IOException(getString(R.string.phone_audio_start_cancelled));
-                        };
-                        if (!AudioPlaybackService.request(this, consent, intent, args.optString("title"), true, future, permission)) {
+                        if (!AudioPlaybackService.request(this, consent, intent, args.optString("title"), true, future, permission::check)) {
                             permission.check();
                             success(future, ticket, PhoneIntegrations.openExternalAudioPlayer(this, intent));
                         }
@@ -380,8 +382,8 @@ public final class PhoneUseService extends AccessibilityService {
                         requireAutomationView();
                         JSONObject result = switch (tool) {
                             case "mobile_phone_compose_email" -> PhoneIntegrations.composeEmail(this,
-                                args.getString("recipient"), args.getString("subject"), args.getString("body"));
-                            default -> PhoneIntegrations.openMusic(this, args.optString("package"));
+                                args.getString("recipient"), args.getString("subject"), args.getString("body"), permission);
+                            default -> PhoneIntegrations.openMusic(this, args.optString("package"), permission);
                         };
                         invalidate();
                         success(future, ticket, result);
@@ -487,17 +489,22 @@ public final class PhoneUseService extends AccessibilityService {
             }
         });
     }
-    private void act(JSONObject args, long ticket, CompletableFuture<JSONObject> future) throws Exception {
+    private void act(JSONObject args, long ticket, CompletableFuture<JSONObject> future, ActionPermission permission) throws Exception {
         requireAutomationView();
         String action = args.getString("action");
         Integer global = switch (action) {
             case "back" -> GLOBAL_ACTION_BACK; case "home" -> GLOBAL_ACTION_HOME; case "recents" -> GLOBAL_ACTION_RECENTS;
             case "notifications" -> GLOBAL_ACTION_NOTIFICATIONS; case "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS; default -> null;
         };
-        if (global != null) { boolean accepted = performGlobalAction(global); invalidate(); success(future, ticket, obj("accepted", accepted, "action", action)); return; }
+        if (global != null) {
+            permission.check();
+            boolean accepted = performGlobalAction(global);
+            invalidate(); success(future, ticket, obj("accepted", accepted, "action", action)); return;
+        }
         if (action.equals("open_app")) {
             String name = args.getString("package"); Intent launch = getPackageManager().getLaunchIntentForPackage(name);
             if (launch == null) throw new IOException(t("실행 가능한 앱이 없습니다. mobile_phone_apps로 패키지 이름을 확인해 주세요."));
+            permission.check();
             startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); invalidate(); success(future, ticket, obj("accepted", true, "package", name)); return;
         }
         if (screen == null) throw new IOException(t("mobile_phone_screen으로 화면을 먼저 읽어 주세요."));
@@ -509,7 +516,7 @@ public final class PhoneUseService extends AccessibilityService {
             screen.requireFresh(args.optString("snapshotId"), revision, root.getWindowId(),
                 PhoneScreen.value(root.getPackageName()), metrics.widthPixels, metrics.heightPixels);
             if (action.equals("insert_text") || action.equals("editor_action")) {
-                actOnFocusedEditor(action, args, root, ticket, future);
+                actOnFocusedEditor(action, args, root, ticket, future, permission);
                 return;
             }
         }
@@ -533,8 +540,7 @@ public final class PhoneUseService extends AccessibilityService {
                 String text = args.getString("text"); if (text.length() > 50000) throw new IOException(t("입력할 텍스트가 너무 깁니다."));
                 arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
             }
-            if (future.isDone()) return;
-            new CliConsent(this, ticket).check();
+            permission.check();
             boolean accepted = node.performAction(nativeAction, arguments); invalidate();
             success(future, ticket, obj("accepted", accepted, "action", action, "verify", "mobile_phone_screen")); return;
         }
@@ -557,6 +563,7 @@ public final class PhoneUseService extends AccessibilityService {
         if (duration < 1 || duration > 2000) throw new IOException(t("제스처 시간은 2초 이하여야 합니다."));
         Path path = new Path(); path.moveTo(x, y); if (action.equals("swipe")) path.lineTo(endX, endY);
         GestureDescription gesture = new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
+        permission.check();
         boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
             @Override public void onCompleted(GestureDescription description) { success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen")); }
             @Override public void onCancelled(GestureDescription description) { success(future, ticket, obj("accepted", false, "action", action, "reason", "Android cancelled gesture; inspect before retrying")); }
@@ -565,7 +572,7 @@ public final class PhoneUseService extends AccessibilityService {
     }
 
     private void actOnFocusedEditor(String action, JSONObject args, AccessibilityNodeInfo root, long ticket,
-                                    CompletableFuture<JSONObject> future) throws Exception {
+                                    CompletableFuture<JSONObject> future, ActionPermission permission) throws Exception {
         if (Build.VERSION.SDK_INT < 33 || focusedTextInput == null || !focusedTextInput.stillFocused(this, root))
             throw new IOException(getString(R.string.phone_focused_input_unavailable));
         String text = null, editorAction = null;
@@ -579,9 +586,7 @@ public final class PhoneUseService extends AccessibilityService {
                 throw new IOException(getString(R.string.phone_focused_editor_action_invalid));
         }
         synchronized (this) {
-            if (future.isDone()) return;
-            gate.check(ticket);
-            requireUnlocked();
+            permission.check();
             if (text != null) focusedTextInput.insert(text);
             else focusedTextInput.performEditorAction(editorAction);
         }

@@ -80,7 +80,8 @@ final class PhoneIntegrations {
         }
     }
 
-    static JSONObject composeEmail(Context context, String recipient, String subject, String body) throws IOException {
+    static JSONObject composeEmail(Context context, String recipient, String subject, String body,
+                                   PhoneUseService.ActionPermission permission) throws IOException {
         if (recipient == null || recipient.length() > 254 || !Patterns.EMAIL_ADDRESS.matcher(recipient).matches())
             throw new IOException(context.getString(R.string.phone_email_invalid_recipient));
         if (subject == null || body == null || subject.length() > 998 || body.length() > 50000)
@@ -91,6 +92,7 @@ final class PhoneIntegrations {
             .putExtra(Intent.EXTRA_EMAIL, new String[] { recipient })
             .putExtra(Intent.EXTRA_SUBJECT, subject)
             .putExtra(Intent.EXTRA_TEXT, body);
+        permission.check();
         launch(context, intent, R.string.phone_email_unavailable);
         return obj("status", "dispatched", "sent", false, "requiresUserSend", true);
     }
@@ -127,10 +129,11 @@ final class PhoneIntegrations {
         return obj("status", "dispatched");
     }
 
-    static JSONObject openMusic(Context context, String packageName) throws IOException {
+    static JSONObject openMusic(Context context, String packageName, PhoneUseService.ActionPermission permission) throws IOException {
         Intent intent = packageName == null || packageName.isBlank()
             ? Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
             : context.getPackageManager().getLaunchIntentForPackage(packageName);
+        permission.check();
         launch(context, intent, R.string.phone_music_unavailable);
         return obj("status", "dispatched");
     }

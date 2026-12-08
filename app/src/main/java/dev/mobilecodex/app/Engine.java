@@ -116,6 +116,9 @@ public final class Engine {
     /** Turn ids are scoped to their server thread. The UI may move to another
      * conversation while an earlier thread continues in the same app-server. */
     private final Map<String, String> runningTurns = new HashMap<>();
+    private record PhoneTurn(RpcClient connection, String remote, String turn) {}
+    private final Set<PhoneTurn> stoppedPhoneTurns = ConcurrentHashMap.newKeySet();
+    private volatile PhoneTurn foregroundPhoneTurn;
     private AndroidPhoneCli phoneCli;
     private PhoneCliLease phoneCliLease;
     record PhoneCliLease(String token, RpcClient connection, String local, String remote, String turn,
@@ -899,6 +902,10 @@ public final class Engine {
     }
     public void phoneStateChanged() { io.execute(this::publish); }
     public void handle(String action, JSONObject args, Reply reply) {
+        if (action.equals("chat.stop")) {
+            PhoneTurn foreground = foregroundPhoneTurn;
+            if (foreground != null) stoppedPhoneTurns.add(foreground);
+        }
         // The terminal owns its bounded writer and stop deadline. These controls
         // must also respond while the Codex queue is waiting on an RPC.
         if (Set.of("terminal.input", "terminal.stop", "terminal.state").contains(action)) {
@@ -1216,7 +1223,7 @@ public final class Engine {
                         armedChatQueues.remove(threadId);
                         GroupRun run = group;
                         if (run != null && run.local.equals(threadId)) cancelGroup(run);
-                        else if (!turnId.isEmpty()) call("turn/interrupt", obj("threadId", activeCodexThreadId(), "turnId", turnId));
+                        else if (!turnId.isEmpty()) interruptCodexTurn(activeCodexThreadId(), turnId);
                         if (pendingApproval != null) pendingApproval.decision.complete(false);
                         reply.complete(obj("ok", true), null);
                     }
@@ -1246,6 +1253,7 @@ public final class Engine {
     }
     private void syncCurrentTurn() {
         turnId = threadId.isBlank() ? "" : runningTurns.getOrDefault(threadId, "");
+        foregroundPhoneTurn = turnId.isBlank() ? null : new PhoneTurn(rpc, activeCodexThreadId(), turnId);
         GroupRun run = group;
         String speaking = run != null && !threadId.isBlank() && run.local.equals(threadId) ? run.current : "";
         busy = !turnId.isBlank() || groupRunning(threadId);
@@ -1257,7 +1265,7 @@ public final class Engine {
         declineQueuedAssistantServerRequests();
         phoneCliLease = null;
         cancelExternalPhoneAction(threadId);
-        stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("연결됨");
+        stopLive(); active = null; threadId = ""; turnId = ""; foregroundPhoneTurn = null; serverThreadId = ""; busy = false; if (ready) status = t("연결됨");
     }
     public boolean isBusy() { return busy; }
     private boolean hasRunningTurns() { return !runningTurns.isEmpty(); }
@@ -1328,6 +1336,8 @@ public final class Engine {
         armedChatQueues.clear();
         for (String local : new ArrayList<>(codexInvocations.keySet())) finishCodexInvocation(local, "", "interrupted");
         runningTurns.clear();
+        stoppedPhoneTurns.clear();
+        foregroundPhoneTurn = null;
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject value = sessions.optJSONObject(i);
             if (value != null) try { value.put("approvalPending", false); } catch (Exception ignored) {}
@@ -1434,12 +1444,11 @@ public final class Engine {
             final RpcClient[] launchedConnection = new RpcClient[1];
             rpc = new RpcClient(process.getInputStream(), process.getOutputStream(), new RpcClient.Listener() {
                 @Override public void notification(String method, JSONObject params) {
-                    AssistantServerRequest shown = shownAssistantServerRequest;
-                    if ("serverRequest/resolved".equals(method) && shown != null && shown.connection == launchedConnection[0] &&
-                            shown.matches(params.opt("requestId"), params.optString("threadId"))) shown.resolved.set(true);
-                    io.execute(() -> { if (process == launched && rpc == launchedConnection[0]) onNotification(method, params); });
+                    receiveCodexNotification(launched, launchedConnection[0], method, params);
                 }
-                @Override public void request(Object id, String method, JSONObject params) { io.execute(() -> { if (process == launched && rpc == launchedConnection[0]) onRequest(launchedConnection[0], id, method, params); }); }
+                @Override public void request(Object id, String method, JSONObject params) {
+                    receiveCodexRequest(launched, launchedConnection[0], id, method, params);
+                }
                 @Override public void disconnected(Throwable error) {
                     io.execute(() -> codexDisconnected(launched, launchedConnection[0], error, stderrTail));
                 }
@@ -3102,8 +3111,40 @@ public final class Engine {
         } else if (run != null && run.codexRunning && run.local.equals(active.optString("id"))) m.put("callers", run.codexCallers);
         messages.put(m); return m;
     }
+    void receiveCodexNotification(Process origin, RpcClient source, String method, JSONObject params) {
+        AssistantServerRequest shown = shownAssistantServerRequest;
+        if ("serverRequest/resolved".equals(method) && shown != null && shown.connection == source &&
+                shown.matches(params.opt("requestId"), params.optString("threadId"))) shown.resolved.set(true);
+        JSONObject terminal = "turn/completed".equals(method) ? params.optJSONObject("turn") : null;
+        String remote = params.optString("threadId");
+        String turn = terminal == null ? "" : terminal.optString("id");
+        PhoneTurn ended = remote.isBlank() || turn.isBlank() ? null : new PhoneTurn(source, remote, turn);
+        // An Android action may be waiting for main while the engine queue is inside its tool handler.
+        if (ended != null) stoppedPhoneTurns.add(ended);
+        io.execute(() -> {
+            try {
+                if (process == origin && rpc == source) onNotification(method, params);
+            } finally {
+                if (ended != null && (rpc != source || !turn.equals(runningTurns.get(localIdForCodexThread(remote)))))
+                    stoppedPhoneTurns.remove(ended);
+            }
+        });
+    }
+    void receiveCodexRequest(Process origin, RpcClient source, Object id, String method, JSONObject params) {
+        PhoneUseService.CliConsent consent = phoneActionConsent(method, params);
+        io.execute(() -> {
+            if (process == origin && rpc == source) onRequest(source, id, method, params, consent);
+        });
+    }
+    private static PhoneUseService.CliConsent phoneActionConsent(String method, JSONObject params) {
+        return method.equals("item/tool/call") && PhoneToolCatalog.ACTIONS.contains(params.optString("tool"))
+            ? PhoneUseService.activeConsent() : null;
+    }
     private void onRequest(Object id, String method, JSONObject p) { onRequest(rpc, id, method, p); }
     private void onRequest(RpcClient connection, Object id, String method, JSONObject p) {
+        onRequest(connection, id, method, p, phoneActionConsent(method, p));
+    }
+    private void onRequest(RpcClient connection, Object id, String method, JSONObject p, PhoneUseService.CliConsent issuedConsent) {
         try {
             GroupRun quotaRun=group;
             if(quotaRun!=null&&quotaRun.codexRunning){
@@ -3155,10 +3196,9 @@ public final class Engine {
             }
             if (tool.equals(PhoneToolCatalog.WAIT_SCREEN)) {
                 String requestTurn = p.optString("turnId");
-                waitForPhoneScreen(args, () -> connection != null && connection == rpc && !connection.isClosed()
-                        && requestThreadId.equals(threadId) && !requestTurn.isBlank()
-                        && requestTurn.equals(runningTurns.get(requestThreadId)),
-                    () -> connection != null && !connection.isClosed(),
+                PhoneTurn command = new PhoneTurn(connection, p.optString("threadId"), requestTurn);
+                waitForPhoneScreen(args, () -> inPhoneTurn(command, requestThreadId) && requestThreadId.equals(threadId),
+                    () -> phoneTurnOpen(command),
                     (result, error) -> {
                         try { connection.respond(id, error == null ? result : ToolCatalog.result(false, error.getMessage())); }
                         catch (IOException ignored) {}
@@ -3180,7 +3220,10 @@ public final class Engine {
                 if (PhoneToolCatalog.contains(tool)) {
                     if (PhoneToolCatalog.ACTIONS.contains(tool) && permissionMode.equals("read-only"))
                         throw new IOException(t("읽기 전용 모드에서는 화면 조회만 가능합니다. 조작하려면 작업 권한을 변경해 주세요."));
-                    connection.respond(id, executePhoneTool(tool, args));
+                    if (PhoneToolCatalog.ACTIONS.contains(tool)) {
+                        PhoneTurn command = new PhoneTurn(connection, p.optString("threadId"), p.optString("turnId"));
+                        connection.respond(id, executePhoneTool(tool, args, command, requestThreadId, issuedConsent));
+                    } else connection.respond(id, executePhoneTool(tool, args));
                 } else if (ToolCatalog.WRITE.contains(tool)) {
                     mutate(tool, args, false, toolReply);
                 } else {
@@ -3277,24 +3320,45 @@ public final class Engine {
         }
     }
     private JSONObject executePhoneTool(String tool, JSONObject args) throws Exception {
+        return executePhoneTool(tool, args, null, "", null);
+    }
+    private JSONObject executePhoneTool(String tool, JSONObject args, PhoneTurn command, String local,
+                                        PhoneUseService.CliConsent issuedConsent) throws Exception {
         if (tool.equals("mobile_phone_status"))
             return ToolCatalog.result(true, phoneStatus().toString());
         if (externalPhoneAction != null)
             throw new IOException(context.getString(R.string.phone_external_in_progress));
+        if (command != null) {
+            if (!inPhoneTurn(command, local)) throw new IOException("The Android command no longer belongs to an active turn.");
+            if (issuedConsent == null) throw new IOException("Phone control was off when this Android command was requested.");
+            issuedConsent.check();
+        }
         if (tool.equals("mobile_phone_play_audio")) {
             String path = args.getString("path");
             args = obj("contentUri", documents.audioUri(path).toString(), "title", WorkspacePath.name(path));
         }
-        return PhoneUseService.execute(context, tool, args);
+        if (command == null) return PhoneUseService.execute(context, tool, args);
+        return issuedConsent.execute(tool, args, SystemClock.elapsedRealtime() + 12_000, () -> phoneTurnOpen(command));
     }
     private JSONObject phoneStatus() throws Exception {
         return PhoneUseService.status(context).put("externalIntegrations", ExternalPhoneActions.status(context));
     }
+    private boolean phoneTurnOpen(PhoneTurn command) {
+        return command.connection() != null && !command.connection().isClosed() && !stoppedPhoneTurns.contains(command);
+    }
+    private boolean inPhoneTurn(PhoneTurn command, String local) {
+        return command.connection() == rpc && phoneTurnOpen(command) && !command.turn().isBlank()
+            && command.turn().equals(runningTurns.get(local));
+    }
+    private void interruptCodexTurn(String remote, String turn) throws Exception {
+        stoppedPhoneTurns.add(new PhoneTurn(rpc, remote, turn));
+        call("turn/interrupt", obj("threadId", remote, "turnId", turn));
+    }
     private boolean inPhoneCliScope(RpcClient connection, String local, String remote, String turn) {
-        return connection != null && connection == rpc && !connection.isClosed() && processRelease == null &&
+        return inPhoneTurn(new PhoneTurn(connection, remote, turn), local) && processRelease == null &&
             !loginInProgress && processHome.equals(codexHome.root()) && group == null && liveRemote.isBlank() &&
             !permissionMode.equals("read-only") && externalPhoneAction == null && assistantApproval == null && !local.isBlank() && local.equals(threadId) &&
-            !turn.isBlank() && turn.equals(runningTurns.get(local)) && !remote.isBlank() && remote.equals(activeCodexThreadId());
+            !remote.isBlank() && remote.equals(activeCodexThreadId());
     }
     private JSONObject phoneStatusForTurn(RpcClient connection, String local, String remote, String turn) throws Exception {
         JSONObject value = phoneStatus();
@@ -3342,7 +3406,8 @@ public final class Engine {
         try { lease.consent().check(); }
         catch (IllegalStateException stopped) { throw new IOException("Android phone control was stopped. Call mobile_phone_status again."); }
         if (tool.equals("mobile_phone_status")) return ToolCatalog.result(true, phoneStatus().toString());
-        return lease.consent().execute(tool, arguments, Math.min(deadline, lease.expires()), () -> !lease.connection().isClosed());
+        PhoneTurn command = new PhoneTurn(lease.connection(), lease.remote(), lease.turn());
+        return lease.consent().execute(tool, arguments, Math.min(deadline, lease.expires()), () -> phoneTurnOpen(command));
     }
     private boolean inAssistantControlScope(RpcClient connection, AssistantTurn turn) {
         return inAssistantTurnScope(connection, turn) && !permissionMode.equals("read-only");
@@ -4470,7 +4535,7 @@ public final class Engine {
         if (interruptCodex && run.codexRunning) {
             String running = runningTurns.getOrDefault(run.local, "");
             JSONObject owner = session(run.local);
-            if (!running.isBlank() && owner != null) try { call("turn/interrupt", obj("threadId", owner.optString("codexThreadId"), "turnId", running)); }
+            if (!running.isBlank() && owner != null) try { interruptCodexTurn(owner.optString("codexThreadId"), running); }
             catch (Exception e) { error("chat.send", obj("threadId", run.local, "message", unwrap(e).getMessage()), e); }
         }
         for (AgentTurn turn : new ArrayList<>(run.active.values())) {

@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import android.app.Application;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
@@ -46,12 +47,13 @@ public class EngineAssistantControlTest {
     private final LinkedBlockingQueue<JSONObject> replies = new LinkedBlockingQueue<>();
     private Engine engine;
     private RpcClient rpc;
+    private PhoneUseService service;
     private PhoneControlGate gate;
 
     @Before public void setUp() throws Exception {
         Application app = RuntimeEnvironment.getApplication();
         Shadows.shadowOf(app.getSystemService(PowerManager.class)).setIsInteractive(true);
-        PhoneUseService service = Robolectric.buildService(PhoneUseService.class).create().get();
+        service = Robolectric.buildService(PhoneUseService.class).create().get();
         ReflectionHelpers.setStaticField(PhoneUseService.class, "instance", service);
         gate = ReflectionHelpers.getField(service, "gate");
         engine = new Engine(app);
@@ -121,6 +123,38 @@ public class EngineAssistantControlTest {
         status(1);
         assertFalse(readStatus(1).getBoolean("enabled"));
         assertTrue(prompts.isEmpty());
+    }
+
+    @Test public void aTerminalNotificationCancelsAnActionAlreadyWaitingForAndroid() throws Exception {
+        startVoiceTurn();
+        gate.enable();
+        JSONObject action = obj("threadId", "remote", "turnId", "turn", "tool", "mobile_phone_action",
+            "arguments", obj("action", "home"));
+        engine.receiveCodexRequest(null, rpc, 1, "item/tool/call", action);
+        java.util.Set<?> pending = ReflectionHelpers.getField(service, "pending");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (pending.isEmpty() && System.nanoTime() < deadline) Thread.sleep(2);
+        assertFalse(pending.isEmpty());
+
+        engine.receiveCodexNotification(null, rpc, "turn/completed",
+            obj("threadId", "remote", "turn", obj("id", "turn", "status", "completed")));
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (replies.isEmpty() && System.nanoTime() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(2);
+        }
+        JSONObject queued = replies.poll(5, TimeUnit.SECONDS);
+        assertNotNull(queued);
+        assertEquals(1, queued.getInt("id"));
+        assertFalse(queued.getJSONObject("result").getBoolean("success"));
+        assertTrue(Shadows.shadowOf(service).getGlobalActionsPerformed().isEmpty());
+
+        engine.receiveCodexRequest(null, rpc, 2, "item/tool/call", action);
+        JSONObject late = replies.poll(5, TimeUnit.SECONDS);
+        assertNotNull(late);
+        assertEquals(2, late.getInt("id"));
+        assertFalse(late.getJSONObject("result").getBoolean("success"));
+        assertTrue(Shadows.shadowOf(service).getGlobalActionsPerformed().isEmpty());
     }
 
     @Test public void cliStatusRequiresTheActiveTurnAndOriginalConsent() throws Exception {

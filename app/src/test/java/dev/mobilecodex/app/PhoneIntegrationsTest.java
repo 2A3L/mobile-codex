@@ -126,7 +126,7 @@ public class PhoneIntegrationsTest {
 
     @Test public void emailOpensAComposerAndRejectsRecipientsThatInjectHeaders() throws Exception {
         ActivityRecorder context = new ActivityRecorder();
-        JSONObject result = PhoneIntegrations.composeEmail(context, "fixture+android@example.test", "A & B", "First\nSecond");
+        JSONObject result = PhoneIntegrations.composeEmail(context, "fixture+android@example.test", "A & B", "First\nSecond", () -> {});
         assertEquals(Intent.ACTION_SENDTO, context.started.getAction());
         assertEquals("mailto", context.started.getData().getScheme());
         assertArrayEquals(new String[] { "fixture+android@example.test" }, context.started.getStringArrayExtra(Intent.EXTRA_EMAIL));
@@ -135,8 +135,8 @@ public class PhoneIntegrationsTest {
         assertFalse(result.getBoolean("sent"));
         assertTrue(result.getBoolean("requiresUserSend"));
         context.started = null;
-        assertThrows(IOException.class, () -> PhoneIntegrations.composeEmail(context, "a@example.test\nBcc:b@example.test", "", ""));
-        assertThrows(IOException.class, () -> PhoneIntegrations.composeEmail(context, "a@example.test", "Subject\r\nBcc:b@example.test", ""));
+        assertThrows(IOException.class, () -> PhoneIntegrations.composeEmail(context, "a@example.test\nBcc:b@example.test", "", "", () -> {}));
+        assertThrows(IOException.class, () -> PhoneIntegrations.composeEmail(context, "a@example.test", "Subject\r\nBcc:b@example.test", "", () -> {}));
         assertNull(context.started);
     }
 
@@ -191,10 +191,15 @@ public class PhoneIntegrationsTest {
 
     @Test public void musicWithoutAnAppUsesTheAndroidMusicSelector() throws Exception {
         ActivityRecorder context = new ActivityRecorder();
-        PhoneIntegrations.openMusic(context, null);
+        PhoneIntegrations.openMusic(context, null, () -> {});
         assertNull(context.started.getPackage());
         assertEquals(Intent.ACTION_MAIN, context.started.getSelector().getAction());
         assertTrue(context.started.getSelector().hasCategory(Intent.CATEGORY_APP_MUSIC));
+        context.started = null;
+        assertThrows(IOException.class, () -> PhoneIntegrations.openMusic(context, null, () -> {
+            throw new IOException("Turn ended before launch");
+        }));
+        assertNull(context.started);
     }
 
     private static MediaController controller(Context context, MediaSession session, int state, String title) {
