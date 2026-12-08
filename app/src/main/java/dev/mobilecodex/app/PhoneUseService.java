@@ -444,6 +444,7 @@ public final class PhoneUseService extends AccessibilityService {
         finally { root.recycle(); }
         PhoneScreen captured = screen;
         captured.data.put("focusedTextInputAvailable", focusedTextInput != null);
+        captured.data.put("focusedTextInputMultiline", focusedTextInput != null && focusedTextInput.acceptsMultiline());
         if (focusedTextInput != null) captured.data.put("focusedEditorAction", focusedTextInput.editorActionName());
         Boolean mediaActive = PhoneIntegrations.deviceMediaActive(this);
         if (mediaActive != null) captured.data.put("deviceMediaActive", mediaActive);
@@ -577,7 +578,8 @@ public final class PhoneUseService extends AccessibilityService {
             throw new IOException(getString(R.string.phone_focused_input_unavailable));
         String text = null, editorAction = null;
         if (action.equals("insert_text")) {
-            if (args.has("nodeId") || args.has("editorAction") || !(args.opt("text") instanceof String input) || !isFocusedInputText(input))
+            if (args.has("nodeId") || args.has("editorAction") || !(args.opt("text") instanceof String input)
+                    || !isFocusedInputText(input, focusedTextInput.acceptsMultiline()))
                 throw new IOException(getString(R.string.phone_focused_input_invalid));
             text = input;
         } else {
@@ -594,9 +596,9 @@ public final class PhoneUseService extends AccessibilityService {
         success(future, ticket, obj("accepted", true, "status", "dispatched", "action", action, "verify", "mobile_phone_screen"));
     }
 
-    static boolean isFocusedInputText(String text) {
+    static boolean isFocusedInputText(String text, boolean multiline) {
         return !text.isEmpty() && text.length() <= 50000 &&
-            text.chars().noneMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029);
+            text.chars().noneMatch(c -> (Character.isISOControl(c) && !(multiline && c == '\n')) || c == 0x2028 || c == 0x2029);
     }
 
     private void requireAutomationView() throws IOException {

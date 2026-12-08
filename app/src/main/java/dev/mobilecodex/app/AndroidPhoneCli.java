@@ -65,7 +65,8 @@ final class AndroidPhoneCli implements Closeable {
                 .put("--socket").put(socketName).put("--session").put(session),
             "usage", "Append status, apps, screen, wait-screen, action or now-playing, then a JSON object if needed. "
                 + "wait-screen requires package and accepts exact viewId or text and timeoutMs. It returns a fresh screen tree without a screenshot. "
-                + "screen excludes screenshots unless requested. For a requested editor action use action with action=editor_action, "
+                + "screen excludes screenshots unless requested. insert_text accepts line breaks only if focusedTextInputMultiline is true. "
+                + "For a requested editor action use action with action=editor_action, "
                 + "the latest snapshotId and editorAction equal to focusedEditorAction on that screen. This connection is scoped to the current turn.");
     }
 

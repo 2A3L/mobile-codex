@@ -14,7 +14,7 @@ import android.view.inputmethod.EditorInfo;
 /** A keyboard connection belonging to one screen observation. */
 @TargetApi(33)
 record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnection connection,
-                        AccessibilityNodeInfo focus) implements AutoCloseable {
+                        AccessibilityNodeInfo focus, boolean acceptsMultiline) implements AutoCloseable {
     static void setEnabled(AccessibilityService service, boolean enabled) {
         try {
             AccessibilityServiceInfo info = service.getServiceInfo();
@@ -43,7 +43,7 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
             focus.recycle();
             return null;
         }
-        return new FocusedTextInput(editor, connection, focus);
+        return new FocusedTextInput(editor, connection, focus, multilineEditor(editor.inputType, focus));
     }
 
     boolean stillFocused(AccessibilityService service, AccessibilityNodeInfo root) {
@@ -54,6 +54,7 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
         if (current == null) return false;
         try {
             return current.equals(focus) && visibleEditor(current)
+                && acceptsMultiline == multilineEditor(editor.inputType, current)
                 && current.getTextSelectionStart() == focus.getTextSelectionStart()
                 && current.getTextSelectionEnd() == focus.getTextSelectionEnd();
         }
@@ -74,6 +75,12 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
     private static boolean visibleEditor(AccessibilityNodeInfo node) {
         return node.isVisibleToUser() && node.isEnabled() && !node.isPassword()
             && (Build.VERSION.SDK_INT < 34 || !node.isAccessibilityDataSensitive());
+    }
+
+    static boolean multilineEditor(int inputType, AccessibilityNodeInfo node) {
+        return (inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
+            && (inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+            && node.isEditable() && node.isMultiLine();
     }
 
     static boolean passwordType(int inputType) {

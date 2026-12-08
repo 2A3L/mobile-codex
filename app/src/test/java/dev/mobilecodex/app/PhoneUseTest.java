@@ -31,14 +31,15 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {29, 35}, application = Application.class)
 public class PhoneUseTest {
-    @Test public void focusedInputRejectsSubmissionCharactersAndKeepsOneLineOfUnicode() {
-        assertTrue(PhoneUseService.isFocusedInputText("echo Pingüino 山 🎵"));
-        assertFalse(PhoneUseService.isFocusedInputText(""));
-        assertFalse(PhoneUseService.isFocusedInputText("first\nsecond"));
-        assertFalse(PhoneUseService.isFocusedInputText("first\r"));
-        assertFalse(PhoneUseService.isFocusedInputText("first\u001b"));
-        assertFalse(PhoneUseService.isFocusedInputText("first\u2028second"));
-        assertFalse(PhoneUseService.isFocusedInputText("x".repeat(50001)));
+    @Test public void focusedInputAllowsLineFeedsOnlyForMultilineEditors() {
+        assertTrue(PhoneUseService.isFocusedInputText("echo Pingüino 山 🎵", false));
+        assertFalse(PhoneUseService.isFocusedInputText("first\nsecond", false));
+        assertTrue(PhoneUseService.isFocusedInputText("Pingüino\n山 🎵\n", true));
+        assertFalse(PhoneUseService.isFocusedInputText("", true));
+        assertFalse(PhoneUseService.isFocusedInputText("first\r\nsecond", true));
+        assertFalse(PhoneUseService.isFocusedInputText("first\u001b", true));
+        assertFalse(PhoneUseService.isFocusedInputText("first\u2028second", true));
+        assertFalse(PhoneUseService.isFocusedInputText("x".repeat(50001), true));
     }
 
     @Test @Config(sdk = 35) public void focusedInputRecognizesPasswordVariationsWithOtherInputFlags() {
@@ -70,6 +71,23 @@ public class PhoneUseTest {
         editor.actionLabel = "Custom action";
         editor.actionId = EditorInfo.IME_ACTION_DONE;
         assertNull(FocusedTextInput.editorActionName(editor));
+    }
+
+    @Test @Config(sdk = 35) public void focusedMultilineCapabilityRequiresBothEditorAndNodeToAgree() {
+        AccessibilityNodeInfo focus = AccessibilityNodeInfo.obtain();
+        try {
+            focus.setEditable(true);
+            focus.setMultiLine(true);
+            int multiline = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            assertTrue(FocusedTextInput.multilineEditor(multiline, focus));
+            assertFalse(FocusedTextInput.multilineEditor(InputType.TYPE_NULL, focus));
+            assertFalse(FocusedTextInput.multilineEditor(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE, focus));
+            focus.setMultiLine(false);
+            assertFalse(FocusedTextInput.multilineEditor(multiline, focus));
+            focus.setMultiLine(true);
+            focus.setEditable(false);
+            assertFalse(FocusedTextInput.multilineEditor(multiline, focus));
+        } finally { focus.recycle(); }
     }
 
     @Test public void passwordNodesAreRedactedAndSuppressScreenshot() throws Exception {
