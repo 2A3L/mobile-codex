@@ -6,6 +6,7 @@ import android.accessibilityservice.InputMethod;
 import android.annotation.TargetApi;
 import android.os.Build;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -14,7 +15,7 @@ import android.view.inputmethod.EditorInfo;
 /** A keyboard connection belonging to one screen observation. */
 @TargetApi(33)
 record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnection connection,
-                        AccessibilityNodeInfo focus, boolean acceptsMultiline) implements AutoCloseable {
+                        AccessibilityNodeInfo focus, boolean acceptsMultiline, String selectedEditorText) implements AutoCloseable {
     static void setEnabled(AccessibilityService service, boolean enabled) {
         try {
             AccessibilityServiceInfo info = service.getServiceInfo();
@@ -39,11 +40,14 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
         AccessibilityNodeInfo focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         // Android can hide the focused node of a protected editor while providing a keyboard connection.
         if (focus == null) return null;
-        if (!visibleEditor(focus)) {
+        if ((focus.isEditable() && (!focus.refresh() || !focus.isFocused())) || !visibleEditor(focus)) {
             focus.recycle();
             return null;
         }
-        return new FocusedTextInput(editor, connection, focus, multilineEditor(editor.inputType, focus));
+        CharSequence selectedText = focus.isEditable() && focus.getTextSelectionStart() != focus.getTextSelectionEnd()
+            ? focus.getText() : null;
+        return new FocusedTextInput(editor, connection, focus, multilineEditor(editor.inputType, focus),
+            selectedText == null ? null : selectedText.toString());
     }
 
     boolean stillFocused(AccessibilityService service, AccessibilityNodeInfo root) {
@@ -53,8 +57,9 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
         AccessibilityNodeInfo current = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (current == null) return false;
         try {
-            return current.equals(focus) && visibleEditor(current)
+            return current.equals(focus) && (selectedEditorText == null || current.refresh()) && visibleEditor(current)
                 && acceptsMultiline == multilineEditor(editor.inputType, current)
+                && (selectedEditorText == null || (current.isEditable() && TextUtils.equals(selectedEditorText, current.getText())))
                 && current.getTextSelectionStart() == focus.getTextSelectionStart()
                 && current.getTextSelectionEnd() == focus.getTextSelectionEnd();
         }
@@ -63,7 +68,7 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
 
     private static boolean allowsInput(AccessibilityService service, AccessibilityNodeInfo root, EditorInfo editor) {
         if (editor == null || editor.packageName == null || editor.packageName.equals(service.getPackageName())
-            || !editor.packageName.equals(PhoneScreen.value(root.getPackageName())) || passwordType(editor.inputType))
+            || !editor.packageName.equals(PhoneScreen.value(root.getPackageName())) || PhoneScreen.passwordType(editor.inputType))
             return false;
         AccessibilityWindowInfo window = root.getWindow();
         if (window == null) return false;
@@ -73,7 +78,7 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
     }
 
     private static boolean visibleEditor(AccessibilityNodeInfo node) {
-        return node.isVisibleToUser() && node.isEnabled() && !node.isPassword()
+        return node.isVisibleToUser() && node.isEnabled() && !PhoneScreen.password(node)
             && (Build.VERSION.SDK_INT < 34 || !node.isAccessibilityDataSensitive());
     }
 
@@ -81,16 +86,6 @@ record FocusedTextInput(EditorInfo editor, InputMethod.AccessibilityInputConnect
         return (inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
             && (inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
             && node.isEditable() && node.isMultiLine();
-    }
-
-    static boolean passwordType(int inputType) {
-        return switch (inputType & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION)) {
-            case InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> true;
-            default -> false;
-        };
     }
 
     void insert(String text) {

@@ -42,14 +42,24 @@ public class PhoneUseTest {
         assertFalse(PhoneUseService.isFocusedInputText("x".repeat(50001), true));
     }
 
-    @Test @Config(sdk = 35) public void focusedInputRecognizesPasswordVariationsWithOtherInputFlags() {
-        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+    @Test public void screenRecognizesPasswordVariationsWithOtherInputFlags() {
+        assertTrue(PhoneScreen.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
             | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
-        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD));
-        assertTrue(FocusedTextInput.passwordType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
-        assertFalse(FocusedTextInput.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        assertFalse(FocusedTextInput.passwordType(InputType.TYPE_NULL));
+        assertTrue(PhoneScreen.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
+        assertTrue(PhoneScreen.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD));
+        assertTrue(PhoneScreen.passwordType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
+        assertFalse(PhoneScreen.passwordType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        assertFalse(PhoneScreen.passwordType(InputType.TYPE_NULL));
+    }
+
+    @Test public void selectionUsesExactUniqueMatchesAndWholeCharacters() throws Exception {
+        assertEquals("Antes 🌱 ".length(), PhoneScreen.uniqueSelectionStart("Antes 🌱 corregir después", "corregir"));
+        assertEquals(2, PhoneScreen.uniqueSelectionStart("A 👩‍💻 B", "👩‍💻"));
+        assertThrows(IOException.class, () -> PhoneScreen.uniqueSelectionStart("aaaa", "aa"));
+        assertThrows(IOException.class, () -> PhoneScreen.uniqueSelectionStart("Hello", "hello"));
+        assertThrows(IOException.class, () -> PhoneScreen.uniqueSelectionStart("Hello", ""));
+        assertThrows(IOException.class, () -> PhoneScreen.uniqueSelectionStart("A 👩‍💻 B", "👩"));
+        assertThrows(IOException.class, () -> PhoneScreen.uniqueSelectionStart("Cafe\u0301", "Cafe"));
     }
 
     @Test @Config(sdk = 35) public void focusedEditorActionUsesDeclaredKeyboardOptions() {

@@ -2,8 +2,10 @@ package dev.mobilecodex.app;
 
 import static dev.mobilecodex.app.core.Texts.t;
 import android.graphics.Rect;
+import android.icu.text.BreakIterator;
 import android.os.Build;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.view.accessibility.AccessibilityNodeInfo;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -14,7 +16,7 @@ import static dev.mobilecodex.app.core.Json.*;
 /** Short-lived node references, never persisted. Coordinates and nodes share one observation. */
 final class PhoneScreen implements AutoCloseable {
     private record PendingNode(AccessibilityNodeInfo node, String parentId) {}
-    private record ObservedNode(JSONObject data, boolean clickable, boolean tapBoundary) {}
+    private record ObservedNode(JSONObject data, boolean clickable, boolean tapBoundary, String selectionText) {}
     final String id = UUID.randomUUID().toString();
     final long revision, capturedAt = SystemClock.uptimeMillis();
     final int width, height, windowId;
@@ -36,14 +38,25 @@ final class PhoneScreen implements AutoCloseable {
             while (!queue.isEmpty() && visited++ < 600) {
                 PendingNode pending = queue.removeFirst();
                 AccessibilityNodeInfo node = pending.node();
+                // Selection changes can reach the view before they invalidate Android's accessibility cache.
+                if (node.isFocused() && node.isEditable() && !node.refresh()) {
+                    node.recycle();
+                    continue;
+                }
                 String key = "n" + nodes.size(); nodes.put(key, node);
                 Rect box = new Rect(); node.getBoundsInScreen(box); bounds.put(key, box);
-                boolean visible = node.isVisibleToUser(), password = node.isPassword();
+                boolean visible = node.isVisibleToUser(), password = password(node);
                 passwordVisible |= password && visible;
                 if (visible) {
                     JSONObject observed = nodeData(key, pending.parentId(), node, box, password);
+                    String selectionText = selectableText(node);
+                    if (selectionText != null) {
+                        observed.put("canSelectText", true);
+                        observed.put("selectionStart", node.getTextSelectionStart());
+                        observed.put("selectionEnd", node.getTextSelectionEnd());
+                    }
                     items.put(observed);
-                    visibleNodes.put(key, new ObservedNode(observed, supportsClick(node), tapBoundary(node)));
+                    visibleNodes.put(key, new ObservedNode(observed, supportsClick(node), tapBoundary(node), selectionText));
                 }
                 String childParent = visible ? key : pending.parentId();
                 for (int i = 0; i < node.getChildCount(); i++) {
@@ -99,6 +112,53 @@ final class PhoneScreen implements AutoCloseable {
         if (!now.equals(bounds.get(id))) throw new IOException(t("화면 요소의 위치가 바뀌었습니다. 화면을 다시 읽어 주세요."));
         return node;
     }
+    int selectionStart(String id, AccessibilityNodeInfo node, String fragment) throws IOException {
+        ObservedNode observed = visibleNodes.get(id);
+        if (observed == null || observed.selectionText() == null)
+            throw new IOException("Focus a visible editor that supports text selection, then read the screen again.");
+        String current = selectableText(node);
+        if (node.getWindowId() != windowId || !packageName.equals(value(node.getPackageName()))
+                || !observed.selectionText().equals(current)
+                || observed.data().optInt("selectionStart") != node.getTextSelectionStart()
+                || observed.data().optInt("selectionEnd") != node.getTextSelectionEnd())
+            throw new IOException("The editor or its selection changed. Read the screen again before selecting text.");
+        if (fragment.isEmpty() || !observed.data().optString("text").contains(fragment))
+            throw new IOException("Provide an exact nonempty fragment shown in the editor.");
+        return uniqueSelectionStart(current, fragment);
+    }
+    static int uniqueSelectionStart(String text, String fragment) throws IOException {
+        int start = text.indexOf(fragment);
+        if (fragment.isEmpty() || start < 0 || text.indexOf(fragment, start + 1) >= 0)
+            throw new IOException("The fragment must appear exactly once in this editor.");
+        BreakIterator characters = BreakIterator.getCharacterInstance(Locale.ROOT);
+        characters.setText(text);
+        if (!characters.isBoundary(start) || !characters.isBoundary(start + fragment.length()))
+            throw new IOException("The fragment splits a character. Select the whole character.");
+        return start;
+    }
+    private static String selectableText(AccessibilityNodeInfo node) {
+        if (!node.isEnabled() || !node.isFocused() || !node.isEditable() || password(node) || node.isShowingHintText()
+                || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive())
+                || !node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_SELECTION))
+            return null;
+        CharSequence text = node.getText();
+        // shortcut: Android can truncate large editor contents; require bounded text until the provider can expose it completely.
+        if (text == null || text.length() == 0 || text.length() > 50000) return null;
+        int start = node.getTextSelectionStart(), end = node.getTextSelectionEnd();
+        return start >= 0 && end >= 0 && start <= text.length() && end <= text.length() ? text.toString() : null;
+    }
+    static boolean password(AccessibilityNodeInfo node) {
+        return node.isPassword() || passwordType(node.getInputType());
+    }
+    static boolean passwordType(int inputType) {
+        return switch (inputType & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION)) {
+            case InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> true;
+            default -> false;
+        };
+    }
     AccessibilityNodeInfo tapTarget(String id) throws IOException {
         AccessibilityNodeInfo label = node(id);
         ObservedNode observed = visibleNodes.get(id);
@@ -145,7 +205,7 @@ final class PhoneScreen implements AutoCloseable {
         return node.isClickable() || node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
     }
     private static boolean tapBoundary(AccessibilityNodeInfo node) {
-        return node.isEditable() || node.isPassword() || node.isScrollable() || node.getCollectionInfo() != null;
+        return node.isEditable() || password(node) || node.isScrollable() || node.getCollectionInfo() != null;
     }
     static String value(CharSequence text) { if (text == null) return ""; String s = text.toString(); return s.substring(0, Math.min(s.length(), 1500)); }
     static float coordinate(JSONObject args, String name, int limit) throws Exception {

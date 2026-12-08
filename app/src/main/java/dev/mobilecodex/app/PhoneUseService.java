@@ -530,6 +530,21 @@ public final class PhoneUseService extends AccessibilityService {
                 try { if (window.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) throw new IOException(t("접근성 제어창은 사용자가 직접 조작합니다.")); }
                 finally { window.recycle(); }
             }
+            if (action.equals("select_text")) {
+                if (!(args.opt("text") instanceof String fragment) || args.has("x") || args.has("y") || args.has("editorAction"))
+                    throw new IOException("Provide the exact text fragment and editor nodeId for selection.");
+                int start = screen.selectionStart(nodeId, node, fragment), end = start + fragment.length();
+                Bundle selection = new Bundle();
+                selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start);
+                selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end);
+                permission.check();
+                boolean accepted = (node.getTextSelectionStart() == start && node.getTextSelectionEnd() == end)
+                    || node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+                invalidate();
+                success(future, ticket, obj("accepted", accepted, "action", action, "verify", "mobile_phone_screen",
+                    "selectionStart", start, "selectionEnd", end));
+                return;
+            }
             int nativeAction = switch (action) {
                 case "tap" -> AccessibilityNodeInfo.ACTION_CLICK; case "long_press" -> AccessibilityNodeInfo.ACTION_LONG_CLICK;
                 case "set_text" -> AccessibilityNodeInfo.ACTION_SET_TEXT; case "scroll_forward" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
