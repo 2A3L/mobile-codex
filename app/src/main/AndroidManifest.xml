@@ -99,5 +99,7 @@
         </service>
         <service android:name=".LiveAudioService" android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
+        <service android:name=".AudioPlaybackService" android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

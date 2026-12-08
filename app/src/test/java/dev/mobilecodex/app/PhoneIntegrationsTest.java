@@ -139,14 +139,16 @@ public class PhoneIntegrationsTest {
     @Test public void audioNeedsASpecificReadGrantAndPassesOnlyReadAccessToThePlayer() throws Exception {
         ActivityRecorder context = new ActivityRecorder();
         ShadowContentResolver.registerProviderInternal("audio-fixture", new MimeFixture());
-        assertThrows(IOException.class, () -> PhoneIntegrations.playAudio(context, AUDIO.toString()));
-        assertThrows(IOException.class, () -> PhoneIntegrations.playAudio(context, "https://example.test/voice.ogg"));
+        assertThrows(IOException.class, () -> PhoneIntegrations.audioIntent(context, AUDIO.toString()));
+        assertThrows(IOException.class, () -> PhoneIntegrations.audioIntent(context, "https://example.test/voice.ogg"));
         assertNull(context.started);
         context.granted = TEXT;
-        assertThrows(IOException.class, () -> PhoneIntegrations.playAudio(context, TEXT.toString()));
+        assertThrows(IOException.class, () -> PhoneIntegrations.audioIntent(context, TEXT.toString()));
         assertNull(context.started);
         context.granted = AUDIO;
-        PhoneIntegrations.playAudio(context, AUDIO.toString());
+        Intent validated = PhoneIntegrations.audioIntent(context, AUDIO.toString());
+        assertNull(context.started);
+        assertEquals("dispatched", PhoneIntegrations.openExternalAudioPlayer(context, validated).getString("status"));
         assertEquals(Intent.ACTION_VIEW, context.started.getAction());
         assertEquals(AUDIO, context.started.getData());
         assertEquals("audio/ogg", context.started.getType());

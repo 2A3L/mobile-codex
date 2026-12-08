@@ -164,6 +164,7 @@ public final class PhoneUseService extends AccessibilityService {
             future.completeExceptionally(new IOException(t("휴대폰 제어가 중지되었습니다.")));
         Runnable cleanup = () -> {
             // A delayed cleanup from an earlier stop must not remove a newly enabled stop button.
+            AudioPlaybackService.stopForControl(service);
             if (service != instance || service.gate.enabled()) return;
             if (assistantResult != null) assistantResult.cancelControl();
             service.invalidate(); service.removeStopButton();
@@ -218,6 +219,7 @@ public final class PhoneUseService extends AccessibilityService {
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
         gate.stop(); for (CompletableFuture<JSONObject> future : pending) future.completeExceptionally(new IOException(t("접근성 연결이 끊어졌습니다.")));
+        AudioPlaybackService.stopForControl(this);
         if (assistantResult != null) assistantResult.detachOverlay(this);
         invalidate(); removeStopButton(); if (floatingChat != null) { floatingChat.close(); floatingChat = null; } if (instance == this) instance = null; changed();
     }
@@ -342,12 +344,27 @@ public final class PhoneUseService extends AccessibilityService {
                     case "mobile_phone_screen" -> observe(args, ticket, future);
                     case "mobile_phone_action" -> act(args, ticket, future);
                     case "mobile_phone_now_playing" -> success(future, ticket, nowPlaying(this, args));
-                    case "mobile_phone_compose_email", "mobile_phone_play_audio", "mobile_phone_open_music" -> {
+                    case "mobile_phone_play_audio" -> {
+                        requireAutomationView();
+                        Intent intent = PhoneIntegrations.audioIntent(this, args.getString("contentUri"));
+                        invalidate();
+                        CliConsent consent = new CliConsent(this, ticket);
+                        AudioPlaybackService.StartPermission permission = () -> {
+                            consent.check();
+                            requireAutomationView();
+                            if (future.isDone() || !connected.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline)
+                                throw new IOException(getString(R.string.phone_audio_start_cancelled));
+                        };
+                        if (!AudioPlaybackService.request(consent, intent, args.optString("title"), future, permission)) {
+                            permission.check();
+                            success(future, ticket, PhoneIntegrations.openExternalAudioPlayer(this, intent));
+                        }
+                    }
+                    case "mobile_phone_compose_email", "mobile_phone_open_music" -> {
                         requireAutomationView();
                         JSONObject result = switch (tool) {
                             case "mobile_phone_compose_email" -> PhoneIntegrations.composeEmail(this,
                                 args.getString("recipient"), args.getString("subject"), args.getString("body"));
-                            case "mobile_phone_play_audio" -> PhoneIntegrations.playAudio(this, args.getString("contentUri"));
                             default -> PhoneIntegrations.openMusic(this, args.optString("package"));
                         };
                         invalidate();

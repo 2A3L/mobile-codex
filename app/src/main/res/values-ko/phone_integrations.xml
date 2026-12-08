@@ -1,4 +1,8 @@
 <resources>
+    <string name="phone_audio_playback_title">Mobile Codex 오디오</string>
+    <string name="phone_audio_playback_stop">오디오 중지</string>
+    <string name="phone_audio_playback_error">Android에서 이 오디오 파일을 재생할 수 없습니다.</string>
+    <string name="phone_audio_start_cancelled">오디오 재생이 취소되었습니다.</string>
     <string name="phone_focused_input_unavailable">확인한 입력란을 사용할 수 없거나 포커스가 바뀌었습니다. 화면을 다시 확인해 주세요.</string>
     <string name="phone_focused_input_invalid">제어 문자나 화면 요소 ID 없이 한 줄의 텍스트를 입력해 주세요.</string>
     <string name="phone_focused_editor_action_invalid">텍스트나 화면 요소 ID 없이 포커스된 입력란에 표시된 동작을 지정해 주세요.</string>

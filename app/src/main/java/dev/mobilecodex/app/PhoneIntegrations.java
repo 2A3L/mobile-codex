@@ -95,7 +95,7 @@ final class PhoneIntegrations {
         return obj("status", "dispatched", "sent", false, "requiresUserSend", true);
     }
 
-    static JSONObject playAudio(Context context, String contentUri) throws IOException {
+    static Intent audioIntent(Context context, String contentUri) throws IOException {
         Uri uri = Uri.parse(contentUri == null ? "" : contentUri);
         if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || uri.getAuthority() == null || uri.getAuthority().isEmpty()
             || context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -109,7 +109,10 @@ final class PhoneIntegrations {
         }
         if (mime == null || !mime.startsWith("audio/"))
             throw new IOException(context.getString(R.string.phone_audio_invalid_type));
-        Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    }
+
+    static JSONObject openExternalAudioPlayer(Context context, Intent intent) throws IOException {
         launch(context, intent, R.string.phone_audio_unavailable);
         return obj("status", "dispatched");
     }

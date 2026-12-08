@@ -20,7 +20,7 @@ public final class PhoneToolCatalog {
             obj("package", str("Optional exact app package from mobile_phone_apps or mobile_phone_screen"))));
         tools.put(tool("mobile_phone_compose_email", "Open a prefilled draft in an installed email app on Android. This creates the draft; verify it on screen before making any claim about sending.",
             obj("recipient", str("Recipient email address"), "subject", str("Email subject"), "body", str("Plain-text email body")), "recipient", "subject", "body"));
-        tools.put(tool("mobile_phone_play_audio", "Open an audio file from the Android folder the user selected. Use its relative path returned by mobile_list. Inspect the player to verify playback. To play recordings inside other apps, locate the requested item in that app and use its visible play control.",
+        tools.put(tool("mobile_phone_play_audio", "Play an audio file from the Android folder the user selected. Use its relative path returned by mobile_list. The device player returns playing or completed after playback starts. If Android opens an external player instead, status is dispatched; inspect the player to verify playback. To play recordings inside other apps, locate the requested item in that app and use its visible play control.",
             obj("path", str("Relative path inside the selected Android folder")), "path"));
         tools.put(tool("mobile_phone_open_music", "Open an installed Android music app. Pass an exact package from mobile_phone_apps, or omit it to let Android choose an available music app.",
             obj("package", str("Exact music app package returned by mobile_phone_apps"))));

@@ -3170,8 +3170,10 @@ public final class Engine {
             return ToolCatalog.result(true, phoneStatus().toString());
         if (externalPhoneAction != null)
             throw new IOException(context.getString(R.string.phone_external_in_progress));
-        if (tool.equals("mobile_phone_play_audio"))
-            args = obj("contentUri", documents.audioUri(args.getString("path")).toString());
+        if (tool.equals("mobile_phone_play_audio")) {
+            String path = args.getString("path");
+            args = obj("contentUri", documents.audioUri(path).toString(), "title", WorkspacePath.name(path));
+        }
         return PhoneUseService.execute(context, tool, args);
     }
     private JSONObject phoneStatus() throws Exception {

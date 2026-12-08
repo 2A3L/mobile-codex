@@ -1,4 +1,8 @@
 <resources>
+    <string name="phone_audio_playback_title">Audio de Mobile Codex</string>
+    <string name="phone_audio_playback_stop">Detener audio</string>
+    <string name="phone_audio_playback_error">Android no pudo reproducir este archivo de audio.</string>
+    <string name="phone_audio_start_cancelled">Se canceló la reproducción del audio.</string>
     <string name="phone_focused_input_unavailable">El campo de texto observado ya no está disponible o perdió el foco. Vuelve a leer la pantalla.</string>
     <string name="phone_focused_input_invalid">Proporciona una línea de texto sin caracteres de control ni identificador de elemento.</string>
     <string name="phone_focused_editor_action_invalid">Indica la acción que muestra el editor enfocado, sin texto ni identificador de elemento.</string>
