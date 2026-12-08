@@ -4,7 +4,7 @@
     <string name="phone_external_music_preview">Record up to 10 seconds from the microphone and send the clip to AudD for song identification. Background voices may be included. This request may use your AudD quota or incur a charge.</string>
     <string name="phone_external_music_confirm">Record and identify</string>
     <string name="phone_external_mail_title">Send email</string>
-    <string name="phone_external_mail_preview">From %1$s\nServer %2$s:%3$d\nTo %4$s\nSubject %5$s\n\n%6$s</string>
+    <string name="phone_external_mail_preview">From %1$s\nServer %2$s:%3$d (%7$s)\nTo %4$s\nSubject %5$s\n\n%6$s</string>
     <string name="phone_external_mail_confirm">Send email</string>
     <string name="phone_external_invalid_request">Invalid phone integration request.</string>
     <string name="phone_external_music_setup">Configure AudD in Settings → Tools to identify music from the microphone.</string>

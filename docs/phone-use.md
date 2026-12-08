@@ -27,7 +27,7 @@ Codex operates apps through Android AccessibilityService and uses Android intent
 
 Use **Settings → Tools** to grant the separate Android notification access for the current-track lookup. The app reads the active media session only when requested and does not read notification messages. Audio in a private app such as WhatsApp can be played by navigating to the visible message in that app. A file selected through Android's folder picker can also be opened with the audio tool.
 
-Configure an SMTP account and an AudD token in the native dialogs under **Settings → Tools**. SMTP uses implicit TLS with server certificate validation. The confirmation shows the sending account and entire email. SMTP acceptance means the server accepted the message for delivery. If the server's final answer is lost, check Sent before trying again.
+Configure an SMTP account and an AudD token in the native dialogs under **Settings → Tools**. Select STARTTLS if your SMTP server requires it, typically on port 587. For implicit TLS, typically on port 465, leave that option unchecked. Both modes validate the server certificate before sending credentials. The confirmation shows the sending account, server, TLS mode and entire email. SMTP acceptance means the server accepted the message for delivery. If the server's final answer is lost, check Sent before trying again.
 
 For ambient recognition, grant Android microphone permission and keep the chat visible. The confirmation explains that the short recording goes to AudD and may use the configured account's quota. The app holds the recording in memory for this request. Use the Android media-session lookup for tracks playing through headphones.
 

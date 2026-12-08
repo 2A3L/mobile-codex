@@ -4,7 +4,7 @@
     <string name="phone_external_music_preview">Se grabarán hasta 10 segundos con el micrófono y se enviará el audio a AudD para identificar la canción. La grabación puede incluir voces cercanas. La consulta puede consumir saldo o generar un cargo en AudD.</string>
     <string name="phone_external_music_confirm">Grabar e identificar</string>
     <string name="phone_external_mail_title">Enviar correo</string>
-    <string name="phone_external_mail_preview">De %1$s\nServidor %2$s:%3$d\nPara %4$s\nAsunto %5$s\n\n%6$s</string>
+    <string name="phone_external_mail_preview">De %1$s\nServidor %2$s:%3$d (%7$s)\nPara %4$s\nAsunto %5$s\n\n%6$s</string>
     <string name="phone_external_mail_confirm">Enviar correo</string>
     <string name="phone_external_invalid_request">La solicitud de la integración no es válida.</string>
     <string name="phone_external_music_setup">Configura AudD en Ajustes → Herramientas para identificar música con el micrófono.</string>

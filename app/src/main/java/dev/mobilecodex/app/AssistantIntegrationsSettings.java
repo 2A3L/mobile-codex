@@ -9,6 +9,7 @@ import android.text.InputType;
 import android.util.AtomicFile;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -41,14 +42,14 @@ final class AssistantIntegrationsSettings {
 
     private AssistantIntegrationsSettings() {}
 
-    record Mail(String host, int port, String username, String credential) {
+    record Mail(String host, int port, boolean startTls, String username, String credential) {
         @Override public String toString() { return "Mail settings"; }
     }
 
     static Mail mail(Context context) {
         try {
             JSONObject saved = new JSONObject(read(context, MAIL));
-            Mail account = new Mail(saved.getString("host"), saved.getInt("port"),
+            Mail account = new Mail(saved.getString("host"), saved.getInt("port"), saved.optBoolean("startTls"),
                 saved.getString("username"), saved.getString("credential"));
             SmtpMailSender.validateAccount(account.host(), account.port(), account.username(), account.credential());
             return account;
@@ -73,8 +74,16 @@ final class AssistantIntegrationsSettings {
         Form form = new Form(activity, R.string.assistant_smtp_description);
         EditText host = form.field(R.string.assistant_smtp_host, InputType.TYPE_TEXT_VARIATION_URI,
             existing == null ? "" : existing.host());
+        CheckBox startTls = new CheckBox(activity);
+        startTls.setText(R.string.assistant_smtp_starttls);
+        startTls.setChecked(existing != null && existing.startTls());
+        form.content.addView(startTls);
         EditText port = form.field(R.string.assistant_smtp_port, InputType.TYPE_CLASS_NUMBER,
             existing == null ? "465" : Integer.toString(existing.port()));
+        startTls.setOnCheckedChangeListener((view, checked) -> {
+            if (port.getText().toString().strip().equals(checked ? "465" : "587"))
+                port.setText(checked ? "587" : "465");
+        });
         EditText username = form.field(R.string.assistant_smtp_username, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
             existing == null ? "" : existing.username());
         EditText credential = form.secret(R.string.assistant_smtp_credential, existing != null);
@@ -82,12 +91,12 @@ final class AssistantIntegrationsSettings {
             Mail account;
             try {
                 account = updatedMail(host.getText().toString().strip(), Integer.parseInt(port.getText().toString().strip()),
-                    username.getText().toString().strip(), credential.getText().toString(), existing);
+                    startTls.isChecked(), username.getText().toString().strip(), credential.getText().toString(), existing);
             } catch (IOException | NumberFormatException invalid) {
                 form.error(R.string.assistant_smtp_invalid);
                 return false;
             }
-            write(activity, MAIL, obj("host", account.host(), "port", account.port(),
+            write(activity, MAIL, obj("host", account.host(), "port", account.port(), "startTls", account.startTls(),
                 "username", account.username(), "credential", account.credential()).toString());
             return true;
         });
@@ -107,12 +116,12 @@ final class AssistantIntegrationsSettings {
         });
     }
 
-    static Mail updatedMail(String host, int port, String username, String credential, Mail existing) throws IOException {
+    static Mail updatedMail(String host, int port, boolean startTls, String username, String credential, Mail existing) throws IOException {
         if (credential.isEmpty() && existing != null && existing.host().equalsIgnoreCase(host)
-                && existing.port() == port && existing.username().equals(username))
+                && existing.port() == port && existing.startTls() == startTls && existing.username().equals(username))
             credential = existing.credential();
         SmtpMailSender.validateAccount(host, port, username, credential);
-        return new Mail(host, port, username, credential);
+        return new Mail(host, port, startTls, username, credential);
     }
 
     static String checkedMusicToken(String token) throws IOException {

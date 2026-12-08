@@ -1,11 +1,13 @@
 <resources>
     <string name="assistant_smtp_title">Envío de correo</string>
-    <string name="assistant_smtp_description">Configura el servidor SMTP de tu proveedor con TLS implícito. Es posible que necesites una contraseña de aplicación. Se pedirá confirmación antes de enviar cada correo.</string>
+    <string name="assistant_smtp_description">Elige el modo TLS que exige tu servidor SMTP. Deja STARTTLS desmarcado para usar TLS implícito. Es posible que necesites una contraseña de aplicación. Se pedirá confirmación antes de enviar cada correo.</string>
     <string name="assistant_smtp_host">Servidor SMTP</string>
-    <string name="assistant_smtp_port">Puerto TLS</string>
+    <string name="assistant_smtp_port">Puerto SMTP</string>
+    <string name="assistant_smtp_starttls">STARTTLS</string>
+    <string name="assistant_smtp_implicit_tls">TLS implícito</string>
     <string name="assistant_smtp_username">Dirección de correo</string>
     <string name="assistant_smtp_credential">Contraseña SMTP</string>
-    <string name="assistant_smtp_invalid">Revisa el servidor, el puerto y la dirección de correo. Introduce una contraseña si cambias el servidor o la cuenta.</string>
+    <string name="assistant_smtp_invalid">Revisa el servidor, el puerto y la dirección de correo. Introduce una contraseña si cambias el servidor, el modo TLS o la cuenta.</string>
     <string name="assistant_audd_title">Reconocimiento de música ambiente</string>
     <string name="assistant_audd_description">Introduce tu token de la API de AudD. Se enviará un fragmento breve del micrófono a AudD después de que apruebes una solicitud. Las consultas pueden descontarse de tu plan de AudD.</string>
     <string name="assistant_audd_token">Token de la API de AudD</string>

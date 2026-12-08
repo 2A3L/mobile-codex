@@ -57,11 +57,12 @@ final class ExternalPhoneActions {
         String hash = WorkspacePath.hash(obj("recipient", recipient, "subject", subject, "body",
             body.replace("\r\n", "\n")).toString().getBytes(StandardCharsets.UTF_8));
         return new Plan(context.getString(R.string.phone_external_mail_title),
-            context.getString(R.string.phone_external_mail_preview, account.username(), account.host(), account.port(), recipient, subject, body),
+            context.getString(R.string.phone_external_mail_preview, account.username(), account.host(), account.port(), recipient,
+                subject, body, context.getString(account.startTls() ? R.string.assistant_smtp_starttls : R.string.assistant_smtp_implicit_tls)),
             context.getString(R.string.phone_external_mail_confirm), tool + ":" + hash, false, cancelled -> {
                 if (!account.equals(AssistantIntegrationsSettings.mail(context)))
                     throw new IOException(context.getString(R.string.phone_external_settings_changed));
-                return SmtpMailSender.send(account.host(), account.port(), account.username(), account.credential(),
+                return SmtpMailSender.send(account.host(), account.port(), account.startTls(), account.username(), account.credential(),
                     recipient, subject, body, cancelled);
             });
     }

@@ -48,17 +48,19 @@ public class AssistantIntegrationsSettingsTest {
     }
 
     @Test public void anEmptyPasswordCanOnlyReuseTheCredentialForTheSameAccount() throws Exception {
-        var original = AssistantIntegrationsSettings.updatedMail("smtp.example.test", 465,
+        var original = AssistantIntegrationsSettings.updatedMail("smtp.example.test", 465, false,
             "owner@example.test", "fixture-password", null);
         assertEquals(original.credential(), AssistantIntegrationsSettings.updatedMail(
-            original.host(), original.port(), original.username(), "", original).credential());
+            original.host(), original.port(), false, original.username(), "", original).credential());
         assertFalse(original.toString().contains(original.credential()));
         assertThrows(IOException.class, () -> AssistantIntegrationsSettings.updatedMail(
-            "other.example.test", 465, original.username(), "", original));
+            "other.example.test", 465, false, original.username(), "", original));
         assertThrows(IOException.class, () -> AssistantIntegrationsSettings.updatedMail(
-            original.host(), 1465, original.username(), "", original));
+            original.host(), 1465, false, original.username(), "", original));
         assertThrows(IOException.class, () -> AssistantIntegrationsSettings.updatedMail(
-            original.host(), original.port(), "someone@example.test", "", original));
+            original.host(), original.port(), false, "someone@example.test", "", original));
+        assertThrows(IOException.class, () -> AssistantIntegrationsSettings.updatedMail(
+            original.host(), original.port(), true, original.username(), "", original));
     }
 
     @Test public void recognitionTokenRejectsHeaderInjectionAndEmptyValues() throws Exception {

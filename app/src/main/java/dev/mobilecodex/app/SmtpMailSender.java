@@ -29,7 +29,7 @@ import javax.net.ssl.SSLSocketFactory;
 import org.json.JSONObject;
 import static dev.mobilecodex.app.core.Json.obj;
 
-/** One authenticated text message per connection, over verified implicit TLS. */
+/** One authenticated text message per connection, over verified TLS. */
 final class SmtpMailSender {
     private static final int IO_TIMEOUT_MS = 10_000;
     private static final long SEND_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(45);
@@ -43,7 +43,7 @@ final class SmtpMailSender {
 
     static void validateAccount(String host, int port, String username, String credential) throws IOException {
         if (host == null || host.length() > 253 || !HOST.matcher(host).matches() || port < 1 || port > 65535)
-            throw new IOException("Enter a valid SMTP hostname and port for implicit TLS.");
+            throw new IOException("Enter a valid SMTP hostname and port.");
         if (!mailbox(username)) throw new IOException("Enter a single email address as the SMTP account.");
         if (credential == null || credential.isEmpty() || credential.length() > 1024 || credential.indexOf(0) >= 0)
             throw new IOException("Enter a valid SMTP credential.");
@@ -60,13 +60,13 @@ final class SmtpMailSender {
         return value != null && value.length() <= 254 && value.indexOf('@') <= 64 && MAILBOX.matcher(value).matches();
     }
 
-    static JSONObject send(String host, int port, String username, String credential, String recipient,
+    static JSONObject send(String host, int port, boolean startTls, String username, String credential, String recipient,
             String subject, String body, BooleanSupplier cancelled) throws IOException {
-        return send((SSLSocketFactory) SSLSocketFactory.getDefault(), host, port, username, credential,
+        return send((SSLSocketFactory) SSLSocketFactory.getDefault(), host, port, startTls, username, credential,
             recipient, subject, body, cancelled);
     }
 
-    static JSONObject send(SSLSocketFactory factory, String host, int port, String username, String credential,
+    static JSONObject send(SSLSocketFactory factory, String host, int port, boolean startTls, String username, String credential,
             String recipient, String subject, String body, BooleanSupplier cancelled) throws IOException {
         validateAccount(host, port, username, credential);
         validateMessage(recipient, subject, body);
@@ -87,6 +87,22 @@ final class SmtpMailSender {
             try {
                 tcp.connect(new InetSocketAddress(host, port), IO_TIMEOUT_MS);
                 tcp.setSoTimeout(IO_TIMEOUT_MS);
+            } catch (IOException error) {
+                checkCancelled(cancelled);
+                throw new IOException("Could not connect to the SMTP server.");
+            }
+            if (startTls) {
+                // A buffered cleartext reader must not consume bytes belonging to TLS.
+                Smtp plain = new Smtp(tcp.getInputStream(), tcp.getOutputStream(), cancelled);
+                expect(plain.reply(), 220, "The SMTP server did not accept the connection.");
+                Reply hello = plain.exchange("EHLO localhost");
+                expect(hello, 250, "The SMTP server rejected EHLO.");
+                if (hello.lines().stream().skip(1).noneMatch("STARTTLS"::equalsIgnoreCase))
+                    throw new IOException("The SMTP server does not offer STARTTLS.");
+                expect(plain.exchange("STARTTLS"), 220, "The SMTP server refused STARTTLS.");
+            }
+            checkCancelled(cancelled);
+            try {
                 tls = (SSLSocket) factory.createSocket(tcp, host, port, true);
                 SSLParameters parameters = tls.getSSLParameters();
                 parameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -97,13 +113,15 @@ final class SmtpMailSender {
                 tls.setSoTimeout(IO_TIMEOUT_MS);
                 tls.startHandshake();
             } catch (SSLException error) {
+                checkCancelled(cancelled);
                 throw new IOException("Could not establish verified TLS to the SMTP server.");
             } catch (IOException error) {
                 checkCancelled(cancelled);
                 throw new IOException("Could not connect to the SMTP server.");
             }
-            return submit(new Smtp(tls.getInputStream(), tls.getOutputStream(), cancelled), username, credential,
-                recipient, subject, body);
+            Smtp secure = new Smtp(new BufferedInputStream(tls.getInputStream()), tls.getOutputStream(), cancelled);
+            if (!startTls) expect(secure.reply(), 220, "The SMTP server did not accept the connection.");
+            return submit(secure, username, credential, recipient, subject, body);
         } finally {
             watchdog.cancel();
             closeQuietly(tls);
@@ -113,7 +131,6 @@ final class SmtpMailSender {
 
     private static JSONObject submit(Smtp smtp, String username, String credential, String recipient,
             String subject, String body) throws IOException {
-        expect(smtp.reply(), 220, "The SMTP server did not accept the connection.");
         Reply hello = smtp.exchange("EHLO localhost");
         expect(hello, 250, "The SMTP server rejected EHLO.");
         if (hello.supportsAuth("PLAIN")) {
@@ -205,7 +222,7 @@ final class SmtpMailSender {
         private final BooleanSupplier cancelled;
 
         Smtp(InputStream input, OutputStream output, BooleanSupplier cancelled) {
-            this.input = new BufferedInputStream(input);
+            this.input = input;
             this.output = output;
             this.cancelled = cancelled;
         }
@@ -246,6 +263,7 @@ final class SmtpMailSender {
         }
 
         private String readLine() throws IOException {
+            checkCancellation();
             byte[] line = new byte[510];
             int size = 0;
             try {
@@ -255,8 +273,10 @@ final class SmtpMailSender {
                     line[size++] = (byte) ch;
                 }
             } catch (IOException error) {
+                checkCancellation();
                 throw new IOException("The SMTP server stopped responding.");
             }
+            checkCancellation();
             throw new IOException("The SMTP server returned an incomplete or oversized reply.");
         }
     }
