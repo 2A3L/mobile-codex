@@ -267,11 +267,23 @@ test('actual MCP HTTP endpoint authenticates, gates writes, revokes after cancel
  approved=true;assert.equal((await httpCall(port,s.token,{action:'call',name:'mobile_write',arguments:{path:'x'}})).code,200);assert.equal(tools.length,1);
  controller.abort();await assert.rejects(pending);await assert.rejects(httpCall(port,s.token,{action:'list'}));
 });
-test('read mode denies writes even when a caller offers approval',async t=>{
+test('read mode permits scoped playback lookup and denies writes',async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-read-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const provider=new CliProvider('agy',{root,host:async()=>{throw new Error('must not reach host');},emit:()=>{}});provider.launch=async()=>spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});t.after(()=>provider.close());
- const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>true});
- await new Promise(r=>setTimeout(r,50));const s=provider.sessions.get('room-agy');const response=await httpCall(s.server.address().port,s.token,{action:'call',name:'mobile_exec',arguments:{command:'echo bad'}});assert.equal(response.code,403);
+ const calls=[];
+ const provider=new CliProvider('agy',{root,host:async(method,args)=>{calls.push({method,args});return {status:'session_unavailable'};},emit:()=>{}});
+ provider.launch=async()=>spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});
+ t.after(()=>provider.close());
+ let approvals=0;
+ const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>{approvals++;return true;}});
+ await new Promise(r=>setTimeout(r,50));const s=provider.sessions.get('room-agy'),port=s.server.address().port;
+ const playback=await httpCall(port,s.token,{action:'call',name:'mobile_phone_now_playing',arguments:{package:'test.requested'}});
+ assert.equal(playback.code,200);
+ assert.deepEqual(playback.body,{status:'session_unavailable'});
+ assert.deepEqual(calls.map(({method,args})=>[method,args.name,args.arguments]),[['tool','mobile_phone_now_playing',{package:'test.requested'}]]);
+ const response=await httpCall(port,s.token,{action:'call',name:'mobile_exec',arguments:{command:'echo bad'}});
+ assert.equal(response.code,403);
+ assert.equal(approvals,0);
+ assert.equal(calls.length,1);
  controller.abort();await assert.rejects(pending);
 });
 

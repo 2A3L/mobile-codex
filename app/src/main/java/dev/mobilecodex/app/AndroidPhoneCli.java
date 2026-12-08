@@ -63,7 +63,7 @@ final class AndroidPhoneCli implements Closeable {
     JSONObject connection(String session) {
         return obj("argv", new JSONArray().put("python3").put(script.getAbsolutePath())
                 .put("--socket").put(socketName).put("--session").put(session),
-            "usage", "Append status, apps, screen or action, then an optional JSON object matching that phone tool's arguments. "
+            "usage", "Append status, apps, screen, action or now-playing, then an optional JSON object matching that phone tool's arguments. "
                 + "screen excludes screenshots unless requested. This connection is scoped to the current turn.");
     }
 
@@ -90,6 +90,7 @@ final class AndroidPhoneCli implements Closeable {
                     case "apps" -> "mobile_phone_apps";
                     case "screen" -> "mobile_phone_screen";
                     case "action" -> "mobile_phone_action";
+                    case "now-playing" -> "mobile_phone_now_playing";
                     default -> throw new IOException("Unknown Android command.");
                 };
                 JSONObject arguments = request.getJSONObject("arguments");

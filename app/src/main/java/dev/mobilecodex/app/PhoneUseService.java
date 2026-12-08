@@ -296,11 +296,18 @@ public final class PhoneUseService extends AccessibilityService {
         return new CliConsent(service, service.gate.ticket());
     }
 
+    private static JSONObject nowPlaying(Context context, JSONObject args) throws IOException {
+        Object packageName = args.opt("package");
+        if (packageName != null && !(packageName instanceof String))
+            throw new IOException(context.getString(R.string.phone_external_invalid_request));
+        return PhoneIntegrations.nowPlaying(context, (String) packageName);
+    }
+
     static JSONObject execute(Context context, String tool, JSONObject args) throws Exception {
         if (tool.equals("mobile_phone_status")) return ToolCatalog.result(true, status(context).toString());
         if (tool.equals("mobile_phone_now_playing")) {
             requireUnlocked(context);
-            return ToolCatalog.result(true, PhoneIntegrations.nowPlaying(context).toString());
+            return ToolCatalog.result(true, nowPlaying(context, args).toString());
         }
         PhoneUseService service = instance;
         if (service == null) throw new IOException(t("접근성 서비스가 연결되어 있지 않습니다. 설정 → 도구 → 접근성 설정을 열어 주세요."));
@@ -322,6 +329,7 @@ public final class PhoneUseService extends AccessibilityService {
                     case "mobile_phone_apps" -> success(future, ticket, apps());
                     case "mobile_phone_screen" -> observe(args, ticket, future);
                     case "mobile_phone_action" -> act(args, ticket, future);
+                    case "mobile_phone_now_playing" -> success(future, ticket, nowPlaying(this, args));
                     case "mobile_phone_compose_email", "mobile_phone_play_audio", "mobile_phone_open_music" -> {
                         requireAutomationView();
                         JSONObject result = switch (tool) {

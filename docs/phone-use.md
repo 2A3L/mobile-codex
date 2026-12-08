@@ -21,11 +21,13 @@ Codex operates apps through Android AccessibilityService and uses Android intent
 | `mobile_phone_compose_email` | Bring up a prefilled draft in an installed email app for review and sending |
 | `mobile_phone_play_audio` | Open an audio file from a folder selected by the user in an Android player |
 | `mobile_phone_open_music` | Launch an Android music app |
-| `mobile_phone_now_playing` | Read the title and artist of the active player through Android's media-session metadata |
+| `mobile_phone_now_playing` | Read playback and track metadata reported by Android media sessions, optionally for one app package |
 | `mobile_phone_send_email` | Send one email through the configured SMTP account after a native confirmation |
 | `mobile_phone_recognize_music` | Identify nearby music from a short microphone recording through AudD after a native confirmation |
 
-Use **Settings → Tools** to grant the separate Android notification access for the current-track lookup. The app reads the active media session only when requested and does not read notification messages. Audio in a private app such as WhatsApp can be played by navigating to the visible message in that app. A file selected through Android's folder picker can also be opened with the audio tool.
+Use **Settings → Tools** to grant the separate Android notification access for the current-track lookup. The app reads media sessions only when requested. If several sessions report playing, it returns each candidate. To check one app, provide its exact package as `package`. When a session reports a position, `reportedPositionMs` shows the value Android supplied. The same lookup is available with the `now-playing` command in the local `androidctl` client.
+
+For audio inside a private app such as WhatsApp, navigate to the visible message and check the same item's controls or progress after tapping Play. Some apps play audio without exposing a media session. Playback from another app gives no evidence about the requested item. A file selected through Android's folder picker can also be opened with the audio tool.
 
 Configure an SMTP account and an AudD token in the native dialogs under **Settings → Tools**. Select STARTTLS if your SMTP server requires it, typically on port 587. For implicit TLS, typically on port 465, leave that option unchecked. Both modes validate the server certificate before sending credentials. The confirmation shows the sending account, server, TLS mode and entire email. SMTP acceptance means the server accepted the message for delivery. If the server's final answer is lost, check Sent before trying again.
 

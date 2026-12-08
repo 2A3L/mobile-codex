@@ -71,7 +71,7 @@ def result_data(raw, command):
 
 class Arguments(argparse.ArgumentParser):
     def error(self, message):
-        super().error("Expected --socket NAME --session TOKEN {status,apps,screen,action} [JSON_ARGUMENTS].")
+        super().error("Expected --socket NAME --session TOKEN {status,apps,screen,action,now-playing} [JSON_ARGUMENTS].")
 
 
 def main():
@@ -79,7 +79,7 @@ def main():
                        description="Operate Android during the current authorized Codex turn.")
     parser.add_argument("--socket", required=True)
     parser.add_argument("--session", required=True)
-    parser.add_argument("command", choices=("status", "apps", "screen", "action"))
+    parser.add_argument("command", choices=("status", "apps", "screen", "action", "now-playing"))
     parser.add_argument("arguments", nargs="?", default="{}")
     args = parser.parse_args()
     if not args.socket or "\0" in args.socket or len(args.socket.encode("utf-8", "surrogateescape")) > 107:

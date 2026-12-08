@@ -63,6 +63,13 @@ class AndroidControlClientTests(unittest.TestCase):
         self.assertEqual(request["arguments"], action)
         self.assertEqual((rc, json.loads(output), error), (1, outcome, ""))
 
+    def test_now_playing_keeps_the_requested_package_and_session_status(self):
+        package = {"package": "test.requested"}
+        outcome = {"status": "session_unavailable", **package}
+        request, rc, output, error = self.invoke("now-playing", json.dumps(package), tool_reply(json.dumps(outcome)))
+        self.assertEqual(request, {"session": SESSION, "command": "now-playing", "arguments": package})
+        self.assertEqual((rc, json.loads(output), error), (0, outcome, ""))
+
     def test_errors_are_nonzero_and_do_not_leak_the_session(self):
         for response in ({"error": "Denied " + SESSION}, tool_reply("Denied " + SESSION, False)):
             with self.subTest(response=response):

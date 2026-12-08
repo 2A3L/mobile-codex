@@ -18,6 +18,7 @@ import android.os.Process;
 import android.provider.Settings;
 import android.util.Patterns;
 import java.io.IOException;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import static dev.mobilecodex.app.core.Json.obj;
 
@@ -44,25 +45,36 @@ final class PhoneIntegrations {
         return new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
     }
 
-    static JSONObject nowPlaying(Context context) throws IOException {
+    static JSONObject nowPlaying(Context context, String targetPackage) throws IOException {
         if (!nowPlayingAccessGranted(context))
             throw new IOException(context.getString(R.string.now_playing_permission_required));
         MediaSessionManager manager = context.getSystemService(MediaSessionManager.class);
         if (manager == null) throw new IOException(context.getString(R.string.phone_media_unavailable));
+        boolean filtered = targetPackage != null;
+        if (filtered && targetPackage.isBlank())
+            throw new IOException(context.getString(R.string.phone_external_invalid_request));
+        boolean foundSession = false;
+        JSONArray playing = new JSONArray();
         try {
             for (MediaController controller : manager.getActiveSessions(listener(context))) {
+                String packageName = controller.getPackageName();
+                if (filtered && !targetPackage.equals(packageName)) continue;
+                foundSession = true;
                 PlaybackState state = controller.getPlaybackState();
                 if (state == null || state.getState() != PlaybackState.STATE_PLAYING) continue;
                 MediaMetadata metadata = controller.getMetadata();
                 String title = metadataText(metadata, MediaMetadata.METADATA_KEY_TITLE);
                 if (title.isBlank()) title = metadataText(metadata, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
-                if (title.isBlank()) return obj("status", "metadata_unavailable", "package", controller.getPackageName());
                 String artist = metadataText(metadata, MediaMetadata.METADATA_KEY_ARTIST);
                 if (artist.isBlank()) artist = metadataText(metadata, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
-                return obj("status", "playing", "source", "media_session", "package", controller.getPackageName(),
-                    "title", title, "artist", artist);
+                playing.put(obj("status", title.isBlank() ? "metadata_unavailable" : "playing",
+                    "source", "media_session", "package", packageName,
+                    "title", title, "artist", artist, "reportedPositionMs", state.getPosition() < 0 ? JSONObject.NULL : state.getPosition()));
             }
-            return obj("status", "not_playing");
+            if (playing.length() == 1) return playing.optJSONObject(0);
+            if (playing.length() > 1) return obj("status", "multiple_playing", "sessions", playing);
+            return filtered ? obj("status", foundSession ? "not_playing" : "session_unavailable", "package", targetPackage)
+                : obj("status", "not_playing");
         } catch (SecurityException denied) {
             throw new IOException(context.getString(R.string.now_playing_permission_required), denied);
         }
