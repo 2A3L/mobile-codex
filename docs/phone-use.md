@@ -24,7 +24,7 @@ Once the assistant starts the voice task, **Stop task** on its card requests int
 | `mobile_phone_apps` | Launchable app labels and package names, using launcher-intent package visibility |
 | `mobile_phone_screen` | Current app/window, visible node labels and ids, bounds, physical pixel size, snapshot id; optional JPEG screenshot on Android 11+ |
 | `mobile_phone_wait_screen` | Wait for an exact foreground package and optional control, then return a fresh screen tree and snapshot ID |
-| `mobile_phone_action` | Tap/long press by node or coordinates; replace node text, select a fragment, type or invoke an action in the focused editor; scroll or swipe; back/home/recents/notifications/quick settings; open an app, web link or workspace file |
+| `mobile_phone_action` | Tap/long press by node or coordinates; replace node text, select a fragment, type or invoke an action in the focused editor; scroll or swipe; back/home/recents/notifications/quick settings; open an app, web link or workspace file; prepare a file for sharing |
 | `mobile_phone_compose_email` | Bring up a prefilled draft in an installed email app for review and sending |
 | `mobile_phone_play_audio` | Play an audio file from a folder selected by the user and check playback progress |
 | `mobile_phone_open_music` | Launch an Android music app |
@@ -63,6 +63,8 @@ For shell workflows, append `wait-screen` to the `androidctl` arguments returned
 To open a requested web link from Android or from a terminal workflow, use `mobile_phone_action` or `androidctl action` with `{"action":"open_url","url":"https://example.com/path"}`. Pass the URL as data, including when it comes from SSH. Android opens the browser or app that handles the link. Inspect the screen to check the result.
 
 To open a document or media file, use `mobile_phone_action` or `androidctl action` with `{"action":"open_file","path":"reports/result.pdf"}`. Save terminal output in the active workspace and pass the exact relative path. Android gives the chosen viewer temporary read access to that file. Inspect the viewer to check the result.
+
+To prepare a requested attachment, use `mobile_phone_action` or `androidctl action` with `{"action":"share_file","path":"reports/result.pdf"}`. Android shows its Sharesheet and waits for a selection, even when one app can handle the file. Inspect the screen to verify the attachment is ready. The chosen app handles any further steps.
 
 ## Behavior and boundaries
 

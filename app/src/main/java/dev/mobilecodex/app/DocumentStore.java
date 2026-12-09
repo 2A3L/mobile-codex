@@ -517,7 +517,7 @@ public final class DocumentStore {
         return file.uri;
     }
 
-    synchronized Uri viewerUri(String path) throws IOException {
+    synchronized Uri workspaceFileUri(String path) throws IOException {
         requireWorkspaceAvailable();
         if (path.isBlank() || path.startsWith("/")) throw new IOException(context.getString(R.string.phone_file_invalid));
         path = LocalFileLink.relative(path, directDirectory());

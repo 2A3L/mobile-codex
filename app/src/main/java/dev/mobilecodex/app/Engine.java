@@ -3382,11 +3382,12 @@ public final class Engine {
         return issuedConsent.execute(tool, args, SystemClock.elapsedRealtime() + 12_000, () -> phoneTurnOpen(command));
     }
     private JSONObject preparePhoneArguments(String tool, JSONObject args) throws Exception {
-        if (!tool.equals("mobile_phone_action") || !args.optString("action").equals("open_file")) return args;
+        String action = args.optString("action");
+        if (!tool.equals("mobile_phone_action") || !(action.equals("open_file") || action.equals("share_file"))) return args;
         if (args.length() != 2 || !(args.opt("path") instanceof String path))
             throw new IOException(context.getString(R.string.phone_file_invalid));
-        Uri file = documents.viewerUri(path);
-        return obj("action", "open_file", "contentUri", file.toString(), "mime", context.getContentResolver().getType(file));
+        Uri file = documents.workspaceFileUri(path);
+        return obj("action", action, "contentUri", file.toString(), "mime", context.getContentResolver().getType(file));
     }
     private JSONObject phoneStatus() throws Exception {
         return PhoneUseService.status(context).put("externalIntegrations", ExternalPhoneActions.status(context));

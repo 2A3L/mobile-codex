@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -167,8 +168,8 @@ final class PhoneIntegrations {
         launch(context, intent, R.string.phone_url_unavailable);
     }
 
-    static void openWorkspaceFile(Context context, Uri file, String mime,
-                                  PhoneUseService.ActionPermission permission) throws IOException {
+    static void handoffWorkspaceFile(Context context, Uri file, String mime, boolean share,
+                                     PhoneUseService.ActionPermission permission) throws IOException {
         String authority = file.getAuthority();
         if (!ContentResolver.SCHEME_CONTENT.equals(file.getScheme()) || authority == null ||
                 (!authority.equals(WorkspaceFileProvider.authority(context)) &&
@@ -177,9 +178,17 @@ final class PhoneIntegrations {
             throw new IOException(context.getString(R.string.phone_file_invalid));
         if (!(DOCUMENT_MIME_TYPES.contains(mime) || mime.matches("(text|image|audio|video)/[a-z0-9][a-z0-9.+_-]*")))
             throw new IOException(context.getString(R.string.phone_file_unsupported));
-        Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(file, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent intent;
+        if (share) {
+            Intent target = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, file)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            target.setClipData(ClipData.newRawUri("", file));
+            intent = Intent.createChooser(target, null).putExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, false);
+        } else {
+            intent = new Intent(Intent.ACTION_VIEW).setDataAndType(file, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
         permission.check();
-        launch(context, intent, R.string.phone_file_unavailable);
+        launch(context, intent, share ? R.string.phone_share_file_unavailable : R.string.phone_file_unavailable);
     }
 
     private static ComponentName listener(Context context) {

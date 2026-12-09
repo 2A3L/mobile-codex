@@ -62,18 +62,18 @@ public class DocumentStoreGeneralSafetyTest {
         Files.createSymbolicLink(new File(fixture, "escape.txt").toPath(), outside.toPath());
 
         DocumentStore store = store();
-        var uri = store.viewerUri(path("result.txt"));
+        var uri = store.workspaceFileUri(path("result.txt"));
         assertEquals("content", uri.getScheme());
         assertEquals(WorkspaceFileProvider.authority(context), uri.getAuthority());
         try (var stream = context.getContentResolver().openInputStream(uri)) {
             assertNotNull(stream);
             assertArrayEquals(bytes, stream.readAllBytes());
         }
-        assertThrows(IOException.class, () -> store.viewerUri(""));
-        assertThrows(IOException.class, () -> store.viewerUri(ROOT));
-        assertThrows(IOException.class, () -> store.viewerUri(file.getAbsolutePath()));
-        assertThrows(IOException.class, () -> store.viewerUri(path("escape.txt")));
-        assertThrows(IllegalArgumentException.class, () -> store.viewerUri("../viewer-outside.txt"));
+        assertThrows(IOException.class, () -> store.workspaceFileUri(""));
+        assertThrows(IOException.class, () -> store.workspaceFileUri(ROOT));
+        assertThrows(IOException.class, () -> store.workspaceFileUri(file.getAbsolutePath()));
+        assertThrows(IOException.class, () -> store.workspaceFileUri(path("escape.txt")));
+        assertThrows(IllegalArgumentException.class, () -> store.workspaceFileUri("../viewer-outside.txt"));
     }
 
     @Test public void symlinkReadWriteAndRecursiveDeleteFailBeforeAnyLocalDeletion() throws Exception {

@@ -241,7 +241,7 @@ public class PhoneIntegrationsTest {
     @Test public void fileViewerReceivesOnlyAReadGrantForTheSelectedDocument() throws Exception {
         ActivityRecorder context = new ActivityRecorder();
         Uri own = Uri.parse("content://" + WorkspaceFileProvider.authority(context) + "/workspace/report.txt");
-        PhoneIntegrations.openWorkspaceFile(context, own, "text/plain", () -> {});
+        PhoneIntegrations.handoffWorkspaceFile(context, own, "text/plain", false, () -> {});
         Intent intent = context.started;
         assertEquals(Intent.ACTION_VIEW, intent.getAction());
         assertEquals(own, intent.getData());
@@ -252,17 +252,46 @@ public class PhoneIntegrationsTest {
         assertNull(intent.getClipData());
 
         context.started = null;
-        assertThrows(IOException.class, () -> PhoneIntegrations.openWorkspaceFile(context, own,
-            "application/vnd.android.package-archive", () -> fail("An installer must not reach the launch gate")));
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, own,
+            "application/vnd.android.package-archive", false, () -> fail("An installer must not reach the launch gate")));
         Uri saf = Uri.parse("content://test.documents/tree/parent/document/report");
-        assertThrows(IOException.class, () -> PhoneIntegrations.openWorkspaceFile(context, saf, "application/pdf", () -> {}));
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, saf, "application/pdf", false, () -> {}));
         context.granted = saf;
-        assertThrows(IOException.class, () -> PhoneIntegrations.openWorkspaceFile(context, saf, "application/pdf",
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, saf, "application/pdf", false,
             () -> { throw new IOException("Turn ended before launch"); }));
         assertNull(context.started);
-        PhoneIntegrations.openWorkspaceFile(context, saf, "application/pdf", () -> {});
+        PhoneIntegrations.handoffWorkspaceFile(context, saf, "application/pdf", false, () -> {});
         assertEquals(saf, context.started.getData());
         assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION, context.started.getFlags());
+    }
+
+    @Test public void sharesheetReceivesOneReadOnlyFileAndNoDestination() throws Exception {
+        ActivityRecorder context = new ActivityRecorder();
+        Uri file = Uri.parse("content://" + WorkspaceFileProvider.authority(context) + "/workspace/report.txt");
+        PhoneIntegrations.handoffWorkspaceFile(context, file, "text/plain", true, () -> {});
+        Intent chooser = context.started;
+        assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
+        assertFalse(chooser.getBooleanExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, true));
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION, chooser.getFlags());
+        assertEquals(1, chooser.getClipData().getItemCount());
+        assertEquals(file, chooser.getClipData().getItemAt(0).getUri());
+
+        Intent target = chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+        assertEquals(Intent.ACTION_SEND, target.getAction());
+        assertEquals("text/plain", target.getType());
+        assertEquals(file, target.getParcelableExtra(Intent.EXTRA_STREAM));
+        assertEquals(1, target.getExtras().size());
+        assertEquals(1, target.getClipData().getItemCount());
+        assertEquals(file, target.getClipData().getItemAt(0).getUri());
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, target.getFlags());
+        assertNull(target.getPackage());
+        assertNull(target.getComponent());
+        assertNull(target.getData());
+
+        context.started = null;
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, file, "text/plain", true,
+            () -> { throw new IOException("Turn ended before launch"); }));
+        assertNull(context.started);
     }
 
     private static MediaController controller(Context context, MediaSession session, int state, String title) {

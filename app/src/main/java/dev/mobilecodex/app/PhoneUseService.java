@@ -521,8 +521,9 @@ public final class PhoneUseService extends AccessibilityService {
             success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
             return;
         }
-        if (action.equals("open_file")) {
-            PhoneIntegrations.openWorkspaceFile(this, Uri.parse(args.getString("contentUri")), args.optString("mime"), permission);
+        if (action.equals("open_file") || action.equals("share_file")) {
+            PhoneIntegrations.handoffWorkspaceFile(this, Uri.parse(args.getString("contentUri")), args.optString("mime"),
+                action.equals("share_file"), permission);
             invalidate();
             success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
             return;
