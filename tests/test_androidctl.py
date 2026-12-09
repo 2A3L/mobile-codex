@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import unittest
 import uuid
 
@@ -17,15 +19,16 @@ def tool_reply(text, success=True, *extra_items):
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Abstract UNIX sockets require Linux")
 class AndroidControlClientTests(unittest.TestCase):
-    def invoke(self, command, arguments, reply):
-        requests, code, output, error = self.invoke_sequence(command, arguments, [reply])
+    def invoke(self, command, arguments, reply, *options):
+        requests, code, output, error = self.invoke_sequence(command, arguments, [reply], *options)
         return requests[0], code, output, error
 
-    def invoke_sequence(self, command, arguments, replies):
+    def invoke_sequence(self, command, arguments, replies, *options):
         name = "androidctl-test-" + uuid.uuid4().hex
         invocation = [sys.executable, str(CLIENT), "--socket", name, "--session", SESSION, command]
         if arguments is not None:
             invocation.append(arguments)
+        invocation.extend(options)
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind("\0" + name)
             listener.listen(1)
@@ -62,6 +65,63 @@ class AndroidControlClientTests(unittest.TestCase):
         request, rc, output, error = self.invoke("screen", '{"screenshot":true}', tool_reply(json.dumps(screen), True, image))
         self.assertTrue(request["arguments"]["screenshot"])
         self.assertEqual((rc, json.loads(output), error), (0, {**screen, "imageUrl": image["imageUrl"]}, ""))
+
+    def test_screen_saves_private_jpeg_and_keeps_the_matching_snapshot(self):
+        screen = {"snapshotId": "snap-from-jpeg", "nodes": [{"text": "Opciones"}]}
+        image = {"type": "inputImage", "imageUrl": "data:image/jpeg;base64,/9j/2Q=="}
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "mi pantalla.jpg"
+            request, rc, output, error = self.invoke("screen", None, tool_reply(json.dumps(screen), True, image),
+                                                    "--screenshot-file", str(target))
+            self.assertEqual(request["arguments"], {"screenshot": True})
+            self.assertEqual((rc, json.loads(output), error), (0, {**screen, "screenshotFile": str(target)}, ""))
+            self.assertEqual(target.read_bytes(), b"\xff\xd8\xff\xd9")
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertEqual(list(Path(directory).iterdir()), [target])
+
+    def test_screenshot_never_replaces_existing_paths_or_publishes_invalid_data(self):
+        image = {"type": "inputImage", "imageUrl": "data:image/jpeg;base64,/9j/2Q=="}
+        screen = {"snapshotId": "snap", "nodes": []}
+        good = tool_reply(json.dumps(screen), True, image)
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target.jpg"
+            original = Path(directory) / "original.jpg"
+            original.write_bytes(b"keep this")
+            target.symlink_to(original)
+            for occupied in (target, original):
+                with self.subTest(occupied=occupied):
+                    _, rc, output, error = self.invoke("screen", None, good, "--screenshot-file", str(occupied))
+                    self.assertEqual((rc, output), (1, ""))
+                    self.assertEqual(json.loads(error)["error"], "Screenshot destination already exists.")
+            self.assertTrue(target.is_symlink())
+            self.assertEqual(original.read_bytes(), b"keep this")
+            target.unlink()
+            for reply, reason in (
+                (tool_reply(json.dumps({**screen, "screenshotUnavailable": "Protected Android screen"})),
+                 "Protected Android screen"),
+                (tool_reply(json.dumps(screen), True, {**image, "imageUrl": "data:image/jpeg;base64,***"}),
+                 "Invalid Android JPEG screenshot."),
+                (tool_reply(json.dumps({**screen, "imageUrl": image["imageUrl"]})),
+                 "Invalid response from Android control."),
+            ):
+                with self.subTest(reason=reason):
+                    _, rc, output, error = self.invoke("screen", None, reply, "--screenshot-file", str(target))
+                    self.assertEqual((rc, output), (1, ""))
+                    self.assertIn(reason, error)
+                    self.assertEqual(list(Path(directory).iterdir()), [original])
+
+    def test_screenshot_file_rejects_conflicting_flags_before_connecting(self):
+        for command, args, reason in (
+            ("status", "{}", "--screenshot-file requires screen"),
+            ("screen", '{"screenshot":false}', "--screenshot-file requires screenshot to be true"),
+            ("screen", '{"screenshot":1}', "--screenshot-file requires screenshot to be true"),
+        ):
+            invocation = [sys.executable, str(CLIENT), "--socket", "no-server", "--session", SESSION, command,
+                          "--screenshot-file", "new.jpg", args]
+            result = subprocess.run(invocation, capture_output=True, text=True, timeout=5)
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+            self.assertIn(reason, result.stderr)
+            self.assertNotIn(SESSION, result.stderr)
 
     def test_failed_dispatch_is_nonzero_and_preserves_action_result(self):
         action = {"action": "set_text", "snapshotId": "snapshot", "nodeId": "node", "text": "Pingüino\n山"}

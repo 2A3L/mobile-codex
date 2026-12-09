@@ -68,6 +68,8 @@ Read the screen again after typing. If the task calls for submitting or invoking
 
 For shell workflows, append `wait-screen` to the `androidctl` arguments returned by `mobile_phone_status`. It accepts the same `package`, `text`, `viewId`, `enabled` and `timeoutMs` filters as `mobile_phone_wait_screen`. The command returns a fresh screen tree and `snapshotId` for the next action. If the next action rejects the snapshot because the screen changed again, wait for the same control and use the new result. Timeout or revoked phone control returns a nonzero exit code so a dependent shell step can stop.
 
+To inspect a screenshot in a local shell workflow, append `screen --screenshot-file ./screen.jpg` to the `androidctl` arguments from the app's private workspace. The command saves a private JPEG at the new path and returns its `screenshotFile` alongside the screen tree and matching `snapshotId`. An existing destination or an unavailable screenshot makes the command fail. The ordinary `screen` command still returns the tree, and `{"screenshot":true}` requests an image in the JSON response.
+
 To open a requested web link from Android or from a terminal workflow, use `mobile_phone_action` or `androidctl action` with `{"action":"open_url","url":"https://example.com/path"}`. Pass the URL as data, including when it comes from SSH. Android opens the browser or app that handles the link. Inspect the screen to check the result.
 
 To open a document or media file, use `mobile_phone_action` or `androidctl action` with `{"action":"open_file","path":"reports/result.pdf"}`. Save terminal output in the active workspace and pass the exact relative path. Android gives the chosen viewer temporary read access to that file. Inspect the viewer to check the result.

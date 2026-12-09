@@ -1,5 +1,7 @@
 import argparse
+import base64
 import json
+import os
 import socket
 import sys
 import time
@@ -57,7 +59,7 @@ def result_data(raw, command):
     if result["success"] is not True:
         raise ValueError
     data = json.loads(text)
-    if not isinstance(data, dict) or (command == "action" and not isinstance(data.get("accepted"), bool)):
+    if not isinstance(data, dict) or "imageUrl" in data or (command == "action" and not isinstance(data.get("accepted"), bool)):
         raise ValueError
     if len(items) == 2:
         image = items[1]
@@ -104,9 +106,51 @@ def wait_for_screen(socket_name, session, options):
     return None, "Waiting for the requested Android screen timed out."
 
 
+class ScreenshotError(ValueError):
+    pass
+
+
+def screenshot_bytes(data):
+    image = data.pop("imageUrl", None)
+    if image is None:
+        reason = data.get("screenshotUnavailable")
+        raise ScreenshotError(reason if isinstance(reason, str) and reason else "Android did not provide a screenshot.")
+    prefix = "data:image/jpeg;base64,"
+    if not image.startswith(prefix):
+        raise ScreenshotError("Invalid Android JPEG screenshot.")
+    try:
+        jpeg = base64.b64decode(image[len(prefix):], validate=True)
+    except ValueError as error:
+        raise ScreenshotError("Invalid Android JPEG screenshot.") from error
+    if not jpeg.startswith(b"\xff\xd8\xff") or not jpeg.endswith(b"\xff\xd9"):
+        raise ScreenshotError("Invalid Android JPEG screenshot.")
+    return jpeg
+
+
+def save_screenshot(path, jpeg):
+    try:
+        with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as output:
+            try:
+                output.write(jpeg)
+                output.flush()
+            except OSError:
+                # Keep the original inode open when checking which file occupies the path.
+                try:
+                    if os.path.samestat(os.fstat(output.fileno()), os.lstat(path)):
+                        os.unlink(path)
+                except OSError:
+                    pass
+                raise
+    except FileExistsError as error:
+        raise ScreenshotError("Screenshot destination already exists.") from error
+    except OSError as error:
+        raise ScreenshotError("Could not save the Android screenshot.") from error
+
+
 class Arguments(argparse.ArgumentParser):
     def error(self, message):
-        super().error("Expected --socket NAME --session TOKEN {status,apps,screen,wait-screen,action,now-playing} [JSON_ARGUMENTS].")
+        super().error("Expected --socket NAME --session TOKEN {status,apps,screen,wait-screen,action,now-playing} "
+                      "[JSON_ARGUMENTS] [--screenshot-file PATH (screen only)].")
 
 
 def main():
@@ -116,6 +160,7 @@ def main():
     parser.add_argument("--session", required=True)
     parser.add_argument("command", choices=("status", "apps", "screen", "wait-screen", "action", "now-playing"))
     parser.add_argument("arguments", nargs="?", default="{}")
+    parser.add_argument("--screenshot-file", metavar="PATH", help="Save a JPEG from screen to a new local file.")
     args = parser.parse_args()
     if not args.socket or "\0" in args.socket or len(args.socket.encode("utf-8", "surrogateescape")) > 107:
         parser.exit(2, "androidctl: Invalid socket name.\n")
@@ -129,7 +174,13 @@ def main():
         json.dumps(arguments, allow_nan=False)
     except (ValueError, RecursionError):
         parser.exit(2, "androidctl: Expected a JSON object.\n")
-    if args.command == "screen":
+    if args.screenshot_file is not None:
+        if args.command != "screen" or not args.screenshot_file:
+            parser.exit(2, "androidctl: --screenshot-file requires screen and a local file path.\n")
+        if arguments.get("screenshot", True) is not True:
+            parser.exit(2, "androidctl: --screenshot-file requires screenshot to be true when supplied.\n")
+        arguments["screenshot"] = True
+    elif args.command == "screen":
         arguments.setdefault("screenshot", False)
 
     try:
@@ -151,12 +202,19 @@ def main():
 
     try:
         if error is None:
+            if args.screenshot_file is not None:
+                jpeg = screenshot_bytes(data)
+                data["screenshotFile"] = args.screenshot_file
             encoded = json.dumps(data, allow_nan=False)
             if json.dumps(args.session)[1:-1] in encoded:
                 raise ValueError
+            if args.screenshot_file is not None:
+                save_screenshot(args.screenshot_file, jpeg)
             print(encoded)
             return int(args.command == "action" and not data["accepted"])
         print(json.dumps({"error": error.replace(args.session, "[redacted]")}), file=sys.stderr)
+    except ScreenshotError as exc:
+        print(json.dumps({"error": str(exc).replace(args.session, "[redacted]")}), file=sys.stderr)
     except (ValueError, TypeError, KeyError, IndexError, RecursionError):
         print("Invalid response from Android control.", file=sys.stderr)
     return 1
