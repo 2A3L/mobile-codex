@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.Application;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
 import dev.mobilecodex.app.core.PhoneControlGate;
 import org.json.JSONObject;
 import org.junit.After;
@@ -15,10 +17,13 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
+import org.robolectric.util.ReflectionHelpers;
+import java.io.IOException;
 import java.util.Set;
 import java.util.concurrent.*;
 import static dev.mobilecodex.app.core.Json.*;
 import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {29, 35}, application = Application.class)
@@ -53,6 +58,25 @@ public class PhoneServiceDispatchTest {
         assertEquals("{\"status\":\"waiting\"}", reply.getJSONArray("contentItems").getJSONObject(0).getString("text"));
         Future<JSONObject> plain = worker.submit(() -> PhoneUseService.execute(service, "mobile_phone_screen", obj("screenshot", false)));
         assertThrows(ExecutionException.class, () -> finish(plain));
+    }
+    @Test public void readinessProbeCannotReturnAfterTheScreenTurnsOff() throws Exception {
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        try (PhoneScreen captured = new PhoneScreen(root, 1, 400, 800)) {
+            ReflectionHelpers.setField(service, "screen", captured);
+            CompletableFuture<JSONObject> result = new CompletableFuture<>();
+            ReflectionHelpers.callInstanceMethod(service, "finishReadinessProbe", from(PhoneScreen.class, captured),
+                from(long.class, gate.ticket()), from(long.class, SystemClock.elapsedRealtime() + 5000),
+                from(java.util.function.BooleanSupplier.class, () -> true), from(CompletableFuture.class, result));
+            assertFalse(result.isDone());
+            Shadows.shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(false);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS);
+            assertTrue(gate.enabled());
+            ExecutionException error = assertThrows(ExecutionException.class, () -> result.get(1, TimeUnit.SECONDS));
+            assertTrue(error.getCause() instanceof IOException);
+        } finally {
+            ReflectionHelpers.setField(service, "screen", (PhoneScreen) null);
+            root.recycle();
+        }
     }
     @Test public void stopBeforeMainQueueDispatchCancelsWorkEvenAfterReenable() throws Exception {
         Future<JSONObject> result = home();

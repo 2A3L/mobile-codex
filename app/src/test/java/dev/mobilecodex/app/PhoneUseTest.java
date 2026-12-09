@@ -174,24 +174,33 @@ public class PhoneUseTest {
         AccessibilityNodeInfo row = itemOnScreen("Loading", new Rect(0, 50, 140, 70));
         AccessibilityNodeInfo password = itemOnScreen("Ready", new Rect(0, 80, 140, 100));
         row.setViewIdResourceName("test.app:id/target");
+        row.setEnabled(false);
         password.setViewIdResourceName("test.app:id/target");
         password.setPassword(true);
         Shadows.shadowOf(root).addChild(label);
         Shadows.shadowOf(root).addChild(row);
         Shadows.shadowOf(root).addChild(password);
         try (PhoneScreen screen = new PhoneScreen(root, 7, 400, 800)) {
-            assertTrue(screen.hasVisibleNode("Ready", ""));
-            assertTrue(screen.hasVisibleNode("", "test.app:id/target"));
-            assertFalse(screen.hasVisibleNode("Ready", "test.app:id/target"));
-            assertFalse(screen.hasVisibleNode("[password]", "test.app:id/target"));
-            assertFalse(screen.hasVisibleNode("Ready", "null"));
-            assertTrue(screen.hasVisibleNode("Loading", "test.app:id/target"));
+            assertTrue(screen.hasVisibleNode("Ready", "", null));
+            assertTrue(screen.hasVisibleNode("", "test.app:id/target", null));
+            assertFalse(screen.hasVisibleNode("Ready", "test.app:id/target", null));
+            assertFalse(screen.hasVisibleNode("[password]", "test.app:id/target", true));
+            assertFalse(screen.hasVisibleNode("Ready", "null", null));
+            assertTrue(screen.hasVisibleNode("Loading", "test.app:id/target", null));
+            assertFalse(screen.hasVisibleNode("Loading", "test.app:id/target", true));
+            assertTrue(screen.hasVisibleNode("Loading", "test.app:id/target", false));
         } finally {
             password.recycle();
             row.recycle();
             label.recycle();
             root.recycle();
         }
+    }
+    @Test public void screenWaitRequiresAnExactBooleanFilterWithASelector() throws Exception {
+        assertEquals(false, PhoneScreen.waitProbe(obj("package", "test.app", "text", "Wait", "enabled", false)).get("waitForEnabled"));
+        assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "enabled", true)));
+        assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "text", "Wait", "enabled", "true")));
+        assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "text", "Wait", "enabled", null)));
     }
     private static AccessibilityNodeInfo itemOnScreen(String text, Rect bounds) {
         AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain(new android.view.View(RuntimeEnvironment.getApplication()));

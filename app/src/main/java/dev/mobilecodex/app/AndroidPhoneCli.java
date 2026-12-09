@@ -68,7 +68,7 @@ final class AndroidPhoneCli implements Closeable {
                 + "To open a workspace file the user requested, use action with action=open_file and a relative path only. Read the screen to verify the viewer. "
                 + "For the Android Sharesheet, use action with action=share_file and a relative path only. This prepares the attachment for selection in Android. "
                 + "Read now-playing with includeState=true for media controls. Use action with action=media_control, exact package and mediaAction, then read the state again. "
-                + "wait-screen requires package and accepts exact viewId or text and timeoutMs. It returns a fresh screen tree without a screenshot. "
+                + "wait-screen requires package and accepts exact viewId or text and timeoutMs. Add enabled=true to wait for the selected control to become enabled. It returns a fresh screen tree without a screenshot. "
                 + "screen excludes screenshots unless requested. insert_text accepts line breaks only if focusedTextInputMultiline is true. "
                 + "select_text selects an exact unique fragment on a focused node that reports canSelectText. Read and verify the selection before inserting. "
                 + "For a requested editor action use action with action=editor_action, "
@@ -103,11 +103,9 @@ final class AndroidPhoneCli implements Closeable {
                     default -> throw new IOException("Unknown Android command.");
                 };
                 JSONObject arguments = request.getJSONObject("arguments");
-                if (command.equals("wait-screen")) {
-                    if (arguments.length() != 1 || !(arguments.opt("package") instanceof String target) || target.isBlank())
-                        throw new IOException("Android screen wait requires an app package.");
-                    arguments = obj("waitForPackage", target, "screenshot", false);
-                } else if (command.equals("screen") && !arguments.has("screenshot"))
+                if (command.equals("wait-screen"))
+                    arguments = PhoneScreen.waitProbe(arguments);
+                else if (command.equals("screen") && !arguments.has("screenshot"))
                     arguments.put("screenshot", false);
                 reply = obj("result", dispatch.call(request.getString("session"), tool, arguments, deadline));
             } catch (Exception error) {

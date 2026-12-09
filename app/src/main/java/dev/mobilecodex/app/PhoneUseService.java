@@ -2,6 +2,7 @@ package dev.mobilecodex.app;
 
 import static dev.mobilecodex.app.core.Texts.t;
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.app.AlertDialog;
 import android.app.KeyguardManager;
@@ -416,6 +417,7 @@ public final class PhoneUseService extends AccessibilityService {
                          CompletableFuture<JSONObject> future) throws Exception {
         requireAutomationView();
         String waitForPackage = args.optString("waitForPackage");
+        Boolean enabled = args.opt("waitForEnabled") instanceof Boolean state ? state : null;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             if (waitForPackage.isEmpty()) {
@@ -434,7 +436,7 @@ public final class PhoneUseService extends AccessibilityService {
             DisplayMetrics metrics = metrics();
             PhoneScreen candidate = new PhoneScreen(root, revision + 1, metrics.widthPixels, metrics.heightPixels);
             try {
-                if (!candidate.hasVisibleNode(args.optString("waitForText"), args.optString("waitForViewId"))) {
+                if (!candidate.hasVisibleNode(args.optString("waitForText"), args.optString("waitForViewId"), enabled)) {
                     success(future, ticket, obj("status", "waiting"));
                     return;
                 }
@@ -459,12 +461,34 @@ public final class PhoneUseService extends AccessibilityService {
         Rect reply = assistantResult == null ? new Rect() : assistantResult.bounds();
         captured.data.put("assistantResultBounds", array(reply.left, reply.top, reply.right, reply.bottom));
         captured.data.put("stopButtonBounds", array(overlay.left, overlay.top, overlay.right, overlay.bottom));
+        if (enabled != null && !waitForPackage.isEmpty()) {
+            finishReadinessProbe(captured, ticket, deadline, connected, future);
+            return;
+        }
         if (!args.optBoolean("screenshot", true)) { success(future, ticket, captured.data); return; }
         if (Build.VERSION.SDK_INT < 30 || captured.passwordVisible) {
             captured.data.put("screenshotUnavailable", captured.passwordVisible ? t("비밀번호 필드가 보이는 화면은 이미지로 전송하지 않습니다.") : t("Android 10은 화면 요소로 조작합니다. 스크린샷 API는 Android 11 이상에서 제공됩니다."));
             success(future, ticket, captured.data); return;
         }
         capture(captured, ticket, future);
+    }
+    private void finishReadinessProbe(PhoneScreen captured, long ticket, long deadline, BooleanSupplier connected,
+                                      CompletableFuture<JSONObject> future) {
+        AccessibilityServiceInfo configuration = getServiceInfo();
+        // The event for the enabled state can arrive after we first read that state.
+        main.postDelayed(() -> {
+            if (future.isDone()) return;
+            try {
+                requireAutomationView();
+                if (SystemClock.elapsedRealtime() >= deadline)
+                    throw new IOException("Waiting for the requested Android screen timed out.");
+                if (!connected.getAsBoolean())
+                    throw new IOException("The Codex connection ended before the Android screen wait completed.");
+                new CliConsent(this, ticket).check();
+                success(future, ticket, screen == captured && !captured.coordinateTargetsChanged
+                    ? captured.data : obj("status", "waiting"));
+            } catch (Exception error) { future.completeExceptionally(error); }
+        }, configuration == null ? 0 : configuration.notificationTimeout);
     }
     @android.annotation.TargetApi(30)
     private void capture(PhoneScreen captured, long ticket, CompletableFuture<JSONObject> future) {

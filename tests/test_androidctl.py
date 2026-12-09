@@ -84,19 +84,24 @@ class AndroidControlClientTests(unittest.TestCase):
         self.assertEqual(request, {"session": SESSION, "command": "action", "arguments": arguments})
         self.assertEqual((rc, json.loads(output), error), (0, outcome, ""))
 
-    def test_wait_screen_returns_the_first_fresh_snapshot_with_both_selectors_on_one_node(self):
+    def test_wait_screen_sends_all_filters_and_returns_the_first_fresh_snapshot(self):
         target = {"package": "test.requested"}
-        selectors = {"viewId": "test.requested:id/output", "text": "Canción 山"}
-        split = {**target, "snapshotId": "old", "nodes": [
-            {"viewId": selectors["viewId"], "text": "Not ready"},
-            {"viewId": "test.requested:id/other", "text": selectors["text"]},
-            {**selectors, "password": True},
-        ]}
+        selectors = {"viewId": "test.requested:id/output", "text": "Canción 山", "enabled": False}
+        probe = {**target, **selectors}
         ready = {**target, "snapshotId": "fresh", "nodes": [{"id": "n14", **selectors}]}
-        replies = [tool_reply(json.dumps(value)) for value in ({"status": "waiting"}, split, ready)]
-        requests, rc, output, error = self.invoke_sequence("wait-screen", json.dumps({**target, **selectors}), replies)
-        self.assertEqual(requests, [{"session": SESSION, "command": "wait-screen", "arguments": target}] * 3)
+        replies = [tool_reply(json.dumps(value)) for value in ({"status": "waiting"}, {"status": "waiting"}, ready)]
+        requests, rc, output, error = self.invoke_sequence("wait-screen", json.dumps({**probe, "timeoutMs": 2000}), replies)
+        self.assertEqual(requests, [{"session": SESSION, "command": "wait-screen", "arguments": probe}] * 3)
         self.assertEqual((rc, json.loads(output), error), (0, ready, ""))
+
+    def test_wait_screen_validates_enabled_before_connecting(self):
+        for options in ({"enabled": True}, {"enabled": "true", "text": "Wait"}):
+            with self.subTest(options=options):
+                command = [sys.executable, str(CLIENT), "--socket", "no-server", "--session", SESSION,
+                           "wait-screen", json.dumps({"package": "test.requested", **options})]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("enabled filter requires a selector and a boolean", result.stderr)
 
     def test_wait_screen_times_out_and_does_not_return_an_old_tree(self):
         waiting = {"status": "waiting"}

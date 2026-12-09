@@ -3282,21 +3282,12 @@ public final class Engine {
         }
     }
     private void waitForPhoneScreen(JSONObject args, BooleanSupplier inScope, BooleanSupplier connected, Reply reply) throws Exception {
-        for (Iterator<String> keys = args.keys(); keys.hasNext(); ) {
-            if (!Set.of("package", "text", "viewId", "timeoutMs").contains(keys.next()))
-                throw new IOException("Unknown Android screen wait argument.");
-        }
-        Object text = args.opt("text"), viewId = args.opt("viewId");
-        Object timeout = args.has("timeoutMs") ? args.opt("timeoutMs") : 10_000;
-        if (!(args.opt("package") instanceof String target) || target.isBlank()
-                || (text != null && (!(text instanceof String label) || label.isEmpty()))
-                || (viewId != null && (!(viewId instanceof String view) || view.isEmpty()))
-                || !(timeout instanceof Number limit) || limit.doubleValue() != limit.intValue()
+        Object timeout = args.has("timeoutMs") ? args.remove("timeoutMs") : 10_000;
+        if (!(timeout instanceof Number limit) || limit.doubleValue() != limit.intValue()
                 || limit.intValue() < 1 || limit.intValue() > 30_000)
-            throw new IOException("Expected an Android package, optional text or viewId and a timeoutMs of 1–30000.");
+            throw new IOException("Expected a timeoutMs of 1–30000.");
         int waitMs = limit.intValue();
-        JSONObject probe = obj("waitForPackage", target, "waitForText", args.optString("text"),
-            "waitForViewId", args.optString("viewId"), "screenshot", false);
+        JSONObject probe = PhoneScreen.waitProbe(args);
         new PhoneScreenWait(probe, inScope, connected, PhoneUseService.cliConsent(), waitMs, reply).start(waitMs);
     }
     private final class PhoneScreenWait {
