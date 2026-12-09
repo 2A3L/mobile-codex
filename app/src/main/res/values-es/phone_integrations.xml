@@ -1,4 +1,5 @@
 <resources>
+    <string name="phone_share_paths_invalid">Elige entre 1 y %1$d archivos que se puedan leer en el espacio de trabajo activo.</string>
     <string name="phone_url_invalid">Usa un enlace HTTP o HTTPS absoluto y sin credenciales incrustadas.</string>
     <string name="phone_url_unavailable">Android no pudo abrir el enlace web.</string>
     <string name="phone_file_invalid">Indica la ruta relativa de un archivo legible en el espacio de trabajo activo.</string>

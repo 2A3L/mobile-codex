@@ -32,6 +32,19 @@ public class AndroidPhoneCliTest {
         assertThrows(IOException.class, () -> read(" ".repeat(128 * 1024) + "\n"));
     }
 
+    @Test public void acceptsOnlyABoundedListOfStringsOnTheShareAction() throws Exception {
+        JSONObject request = read("{\"arguments\":{\"paths\":[\"Árbol.pdf\",\"captura.png\"],\"action\":\"share_file\"},"
+            + "\"session\":\"fixture\",\"command\":\"action\"}\n");
+        assertEquals("[\"Árbol.pdf\",\"captura.png\"]", request.getJSONObject("arguments").getJSONArray("paths").toString());
+
+        String action = "{\"session\":\"fixture\",\"command\":\"action\",\"arguments\":{\"action\":\"share_file\",\"paths\":";
+        for (String paths : java.util.List.of("[]", "[\"a.txt\",1]", "[[\"a.txt\"]]", "[\"a.txt\",null]",
+                "[" + "\"a.txt\",".repeat(16) + "\"b.txt\"]"))
+            assertThrows(IOException.class, () -> read(action + paths + "}}\n"));
+        assertThrows(IOException.class, () -> read(action.replace("share_file", "open_file") + "[\"a.txt\"]}}\n"));
+        assertThrows(IOException.class, () -> read(action.replace("\"command\":\"action\"", "\"command\":\"screen\"") + "[\"a.txt\"]}}\n"));
+    }
+
     private static JSONObject read(String line) throws Exception {
         return AndroidPhoneCli.readRequest(new ByteArrayInputStream(line.getBytes(StandardCharsets.UTF_8)));
     }

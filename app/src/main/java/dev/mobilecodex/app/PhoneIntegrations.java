@@ -21,6 +21,7 @@ import android.util.Patterns;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -244,27 +245,56 @@ final class PhoneIntegrations {
         launch(context, intent, R.string.phone_url_unavailable);
     }
 
-    static void handoffWorkspaceFile(Context context, Uri file, String mime, boolean share,
-                                     PhoneUseService.ActionPermission permission) throws IOException {
+    record WorkspaceFile(Uri uri, String mime) {}
+
+    private static void validateWorkspaceFile(Context context, WorkspaceFile item) throws IOException {
+        Uri file = item.uri();
         String authority = file.getAuthority();
         if (!ContentResolver.SCHEME_CONTENT.equals(file.getScheme()) || authority == null ||
                 (!authority.equals(WorkspaceFileProvider.authority(context)) &&
                     context.checkUriPermission(file, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         != PackageManager.PERMISSION_GRANTED))
             throw new IOException(context.getString(R.string.phone_file_invalid));
+        String mime = item.mime();
         if (!(DOCUMENT_MIME_TYPES.contains(mime) || mime.matches("(text|image|audio|video)/[a-z0-9][a-z0-9.+_-]*")))
             throw new IOException(context.getString(R.string.phone_file_unsupported));
+    }
+
+    static void handoffWorkspaceFiles(Context context, List<WorkspaceFile> files, boolean share,
+                                      PhoneUseService.ActionPermission permission) throws IOException {
+        if (files.isEmpty() || (!share && files.size() != 1)) throw new IOException(context.getString(R.string.phone_file_invalid));
+        for (WorkspaceFile item : files) validateWorkspaceFile(context, item);
+        WorkspaceFile first = files.get(0);
         Intent intent;
         if (share) {
-            Intent target = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, file)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            target.setClipData(ClipData.newRawUri("", file));
+            ClipData clips = ClipData.newRawUri("", first.uri());
+            Intent target;
+            if (files.size() == 1) {
+                target = new Intent(Intent.ACTION_SEND).setType(first.mime()).putExtra(Intent.EXTRA_STREAM, first.uri());
+            } else {
+                ArrayList<Uri> uris = new ArrayList<>(files.size());
+                uris.add(first.uri());
+                for (WorkspaceFile item : files.subList(1, files.size())) {
+                    uris.add(item.uri());
+                    clips.addItem(new ClipData.Item(item.uri()));
+                }
+                target = new Intent(Intent.ACTION_SEND_MULTIPLE).setType(commonShareMime(files))
+                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            }
+            target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).setClipData(clips);
             intent = Intent.createChooser(target, null).putExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, false);
         } else {
-            intent = new Intent(Intent.ACTION_VIEW).setDataAndType(file, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent = new Intent(Intent.ACTION_VIEW).setDataAndType(first.uri(), first.mime()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         permission.check();
         launch(context, intent, share ? R.string.phone_share_file_unavailable : R.string.phone_file_unavailable);
+    }
+
+    private static String commonShareMime(List<WorkspaceFile> files) {
+        String mime = files.get(0).mime();
+        if (files.stream().allMatch(file -> file.mime().equals(mime))) return mime;
+        String family = mime.substring(0, mime.indexOf('/') + 1);
+        return files.stream().allMatch(file -> file.mime().startsWith(family)) ? family + "*" : "*/*";
     }
 
     private static ComponentName listener(Context context) {

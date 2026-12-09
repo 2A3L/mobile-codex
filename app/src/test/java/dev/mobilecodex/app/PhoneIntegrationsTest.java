@@ -21,6 +21,7 @@ import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.PowerManager;
 import android.widget.Button;
+import dev.mobilecodex.app.PhoneIntegrations.WorkspaceFile;
 import java.io.IOException;
 import java.util.List;
 import org.json.JSONObject;
@@ -287,7 +288,7 @@ public class PhoneIntegrationsTest {
     @Test public void fileViewerReceivesOnlyAReadGrantForTheSelectedDocument() throws Exception {
         ActivityRecorder context = new ActivityRecorder();
         Uri own = Uri.parse("content://" + WorkspaceFileProvider.authority(context) + "/workspace/report.txt");
-        PhoneIntegrations.handoffWorkspaceFile(context, own, "text/plain", false, () -> {});
+        PhoneIntegrations.handoffWorkspaceFiles(context, List.of(new WorkspaceFile(own, "text/plain")), false, () -> {});
         Intent intent = context.started;
         assertEquals(Intent.ACTION_VIEW, intent.getAction());
         assertEquals(own, intent.getData());
@@ -298,15 +299,17 @@ public class PhoneIntegrationsTest {
         assertNull(intent.getClipData());
 
         context.started = null;
-        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, own,
-            "application/vnd.android.package-archive", false, () -> fail("An installer must not reach the launch gate")));
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFiles(context,
+            List.of(new WorkspaceFile(own, "application/vnd.android.package-archive")), false,
+            () -> fail("An installer must not reach the launch gate")));
         Uri saf = Uri.parse("content://test.documents/tree/parent/document/report");
-        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, saf, "application/pdf", false, () -> {}));
+        List<WorkspaceFile> file = List.of(new WorkspaceFile(saf, "application/pdf"));
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFiles(context, file, false, () -> {}));
         context.granted = saf;
-        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, saf, "application/pdf", false,
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFiles(context, file, false,
             () -> { throw new IOException("Turn ended before launch"); }));
         assertNull(context.started);
-        PhoneIntegrations.handoffWorkspaceFile(context, saf, "application/pdf", false, () -> {});
+        PhoneIntegrations.handoffWorkspaceFiles(context, file, false, () -> {});
         assertEquals(saf, context.started.getData());
         assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION, context.started.getFlags());
     }
@@ -314,7 +317,8 @@ public class PhoneIntegrationsTest {
     @Test public void sharesheetReceivesOneReadOnlyFileAndNoDestination() throws Exception {
         ActivityRecorder context = new ActivityRecorder();
         Uri file = Uri.parse("content://" + WorkspaceFileProvider.authority(context) + "/workspace/report.txt");
-        PhoneIntegrations.handoffWorkspaceFile(context, file, "text/plain", true, () -> {});
+        List<WorkspaceFile> selection = List.of(new WorkspaceFile(file, "text/plain"));
+        PhoneIntegrations.handoffWorkspaceFiles(context, selection, true, () -> {});
         Intent chooser = context.started;
         assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
         assertFalse(chooser.getBooleanExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, true));
@@ -335,9 +339,42 @@ public class PhoneIntegrationsTest {
         assertNull(target.getData());
 
         context.started = null;
-        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFile(context, file, "text/plain", true,
+        assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFiles(context, selection, true,
             () -> { throw new IOException("Turn ended before launch"); }));
         assertNull(context.started);
+    }
+
+    @Test public void sharesheetReceivesTheWholeSelectionWithOnlyReadAccess() throws Exception {
+        ActivityRecorder context = new ActivityRecorder();
+        String root = "content://" + WorkspaceFileProvider.authority(context) + "/workspace/";
+        Uri first = Uri.parse(root + "chart.png"), second = Uri.parse(root + "notes.txt");
+        var chart = new WorkspaceFile(first, "image/png");
+        for (String type : List.of("image/png", "image/jpeg", "text/plain")) {
+            PhoneIntegrations.handoffWorkspaceFiles(context, List.of(chart, new WorkspaceFile(second, type)), true, () -> {});
+            Intent chooser = context.started;
+            assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
+            assertFalse(chooser.getBooleanExtra(Intent.EXTRA_AUTO_LAUNCH_SINGLE_CHOICE, true));
+            assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION, chooser.getFlags());
+            assertEquals(2, chooser.getClipData().getItemCount());
+            assertEquals(first, chooser.getClipData().getItemAt(0).getUri());
+            assertEquals(second, chooser.getClipData().getItemAt(1).getUri());
+            Intent target = chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+            assertEquals(Intent.ACTION_SEND_MULTIPLE, target.getAction());
+            assertEquals(List.of(first, second), target.getParcelableArrayListExtra(Intent.EXTRA_STREAM));
+            assertEquals(type.equals("image/png") ? type : type.equals("image/jpeg") ? "image/*" : "*/*", target.getType());
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, target.getFlags());
+            assertNull(target.getComponent());
+            assertNull(target.getPackage());
+        }
+
+        context.started = null;
+        Uri ungranted = Uri.parse("content://outside.documents/report");
+        for (WorkspaceFile invalid : List.of(new WorkspaceFile(ungranted, "text/plain"),
+                new WorkspaceFile(second, "application/vnd.android.package-archive"))) {
+            assertThrows(IOException.class, () -> PhoneIntegrations.handoffWorkspaceFiles(context, List.of(chart, invalid), true,
+                () -> fail("An invalid file must prevent the entire selection from launching")));
+            assertNull(context.started);
+        }
     }
 
     @Test public void inboundShareRequiresAnExplicitGrantForOneExternalFile() throws Exception {

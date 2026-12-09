@@ -3393,10 +3393,22 @@ public final class Engine {
     private JSONObject preparePhoneArguments(String tool, JSONObject args) throws Exception {
         String action = args.optString("action");
         if (!tool.equals("mobile_phone_action") || !(action.equals("open_file") || action.equals("share_file"))) return args;
-        if (args.length() != 2 || !(args.opt("path") instanceof String path))
+        if (args.length() != 2)
             throw new IOException(context.getString(R.string.phone_file_invalid));
-        Uri file = documents.workspaceFileUri(path);
-        return obj("action", action, "contentUri", file.toString(), "mime", context.getContentResolver().getType(file));
+        JSONArray paths;
+        if (args.opt("path") instanceof String path) paths = array(path);
+        else if (action.equals("share_file") && args.opt("paths") instanceof JSONArray requested) {
+            if (requested.length() < 1 || requested.length() > PhoneToolCatalog.MAX_SHARE_FILES)
+                throw new IOException(context.getString(R.string.phone_share_paths_invalid, PhoneToolCatalog.MAX_SHARE_FILES));
+            paths = requested;
+        } else throw new IOException(context.getString(R.string.phone_file_invalid));
+        JSONArray files = new JSONArray();
+        for (int i = 0; i < paths.length(); i++) {
+            if (!(paths.opt(i) instanceof String path)) throw new IOException(context.getString(R.string.phone_file_invalid));
+            Uri file = documents.workspaceFileUri(path);
+            files.put(obj("contentUri", file.toString(), "mime", context.getContentResolver().getType(file)));
+        }
+        return obj("action", action, "files", files);
     }
     private JSONObject phoneStatus() throws Exception {
         return PhoneUseService.status(context).put("externalIntegrations", ExternalPhoneActions.status(context));

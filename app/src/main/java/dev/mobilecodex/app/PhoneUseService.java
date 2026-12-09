@@ -593,10 +593,15 @@ public final class PhoneUseService extends AccessibilityService {
             return;
         }
         if (action.equals("open_file") || action.equals("share_file")) {
-            PhoneIntegrations.handoffWorkspaceFile(this, Uri.parse(args.getString("contentUri")), args.optString("mime"),
-                action.equals("share_file"), permission);
+            JSONArray selection = args.getJSONArray("files");
+            List<PhoneIntegrations.WorkspaceFile> files = new ArrayList<>(selection.length());
+            for (int i = 0; i < selection.length(); i++) {
+                JSONObject file = selection.getJSONObject(i);
+                files.add(new PhoneIntegrations.WorkspaceFile(Uri.parse(file.getString("contentUri")), file.optString("mime")));
+            }
+            PhoneIntegrations.handoffWorkspaceFiles(this, files, action.equals("share_file"), permission);
             invalidate();
-            success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
+            success(future, ticket, obj("accepted", true, "action", action, "fileCount", files.size(), "verify", "mobile_phone_screen"));
             return;
         }
         if (screen == null) throw new IOException(t("mobile_phone_screen으로 화면을 먼저 읽어 주세요."));

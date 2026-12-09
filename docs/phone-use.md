@@ -74,7 +74,7 @@ To open a requested web link from Android or from a terminal workflow, use `mobi
 
 To open a document or media file, use `mobile_phone_action` or `androidctl action` with `{"action":"open_file","path":"reports/result.pdf"}`. Save terminal output in the active workspace and pass the exact relative path. Android gives the chosen viewer temporary read access to that file. Inspect the viewer to check the result.
 
-To prepare a requested attachment, use `mobile_phone_action` or `androidctl action` with `{"action":"share_file","path":"reports/result.pdf"}`. Android shows its Sharesheet and waits for a selection, even when one app can handle the file. Inspect the screen to verify the attachment is ready. The chosen app handles any further steps.
+To prepare a requested attachment, use `mobile_phone_action` or `androidctl action` with `{"action":"share_file","path":"reports/result.pdf"}`. For several attachments together, pass `paths` instead of `path`, for example `{"action":"share_file","paths":["reports/result.pdf","screen.jpg"]}`. Every path must be a readable supported file in the active workspace. The list accepts up to 16 files. Android opens one Sharesheet after validating the whole selection and waits for a target, even if only one app can handle it. Inspect the screen. The chosen app handles any further steps.
 
 To bring a file into Codex from another app, choose **Save to Mobile Codex** in Android's Sharesheet, then **Save file**. The card shows the relative path of the local copy in the default **Codex** workspace. Use that workspace to open the `shared/` path from the terminal or ask the assistant to work with it. The import accepts one granted file up to 128 MiB and gives repeated filenames distinct paths.
 
