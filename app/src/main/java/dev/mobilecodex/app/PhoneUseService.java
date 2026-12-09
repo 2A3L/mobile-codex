@@ -450,7 +450,6 @@ public final class PhoneUseService extends AccessibilityService {
                          CompletableFuture<JSONObject> future) throws Exception {
         requireAutomationView();
         String waitForPackage = args.optString("waitForPackage");
-        Boolean enabled = args.opt("waitForEnabled") instanceof Boolean state ? state : null;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             if (waitForPackage.isEmpty()) {
@@ -469,7 +468,7 @@ public final class PhoneUseService extends AccessibilityService {
             DisplayMetrics metrics = metrics();
             PhoneScreen candidate = new PhoneScreen(root, revision + 1, metrics.widthPixels, metrics.heightPixels);
             try {
-                if (!candidate.hasVisibleNode(args.optString("waitForText"), args.optString("waitForViewId"), enabled)) {
+                if (!candidate.hasVisibleNode(args)) {
                     success(future, ticket, obj("status", "waiting"));
                     return;
                 }
@@ -494,7 +493,8 @@ public final class PhoneUseService extends AccessibilityService {
         Rect reply = assistantResult == null ? new Rect() : assistantResult.bounds();
         captured.data.put("assistantResultBounds", array(reply.left, reply.top, reply.right, reply.bottom));
         captured.data.put("stopButtonBounds", array(overlay.left, overlay.top, overlay.right, overlay.bottom));
-        if (enabled != null && !waitForPackage.isEmpty()) {
+        if (!waitForPackage.isEmpty() && (args.opt("waitForEnabled") instanceof Boolean
+                || !args.optString("waitForDescription").isEmpty() || !args.optString("waitForStateDescription").isEmpty())) {
             finishReadinessProbe(captured, ticket, deadline, connected, future);
             return;
         }
@@ -508,7 +508,7 @@ public final class PhoneUseService extends AccessibilityService {
     private void finishReadinessProbe(PhoneScreen captured, long ticket, long deadline, BooleanSupplier connected,
                                       CompletableFuture<JSONObject> future) {
         AccessibilityServiceInfo configuration = getServiceInfo();
-        // The event for the enabled state can arrive after we first read that state.
+        // Android can deliver the accessibility event for the matching change after our first read.
         main.postDelayed(() -> {
             if (future.isDone()) return;
             try {

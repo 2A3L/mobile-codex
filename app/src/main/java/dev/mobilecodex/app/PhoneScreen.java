@@ -98,26 +98,36 @@ final class PhoneScreen implements AutoCloseable {
             throw new IOException(t("화면이 바뀌었거나 오래된 좌표입니다. mobile_phone_screen으로 다시 확인해 주세요."));
     }
     static JSONObject waitProbe(JSONObject args) throws IOException {
-        Set<String> fields = Set.of("package", "text", "viewId", "enabled");
+        Set<String> selectors = Set.of("text", "viewId", "description", "stateDescription");
+        boolean hasSelector = false;
         for (Iterator<String> keys = args.keys(); keys.hasNext(); ) {
-            if (!fields.contains(keys.next())) throw new IOException("Unknown Android screen wait argument.");
+            String field = keys.next();
+            if (field.equals("package") || field.equals("enabled")) continue;
+            if (!selectors.contains(field)) throw new IOException("Unknown Android screen wait argument.");
+            if (!(args.opt(field) instanceof String value) || value.isEmpty())
+                throw new IOException("Android screen wait selectors must be nonempty strings.");
+            hasSelector = true;
         }
-        Object text = args.opt("text"), viewId = args.opt("viewId"), enabled = args.opt("enabled");
+        Object enabled = args.opt("enabled");
         if (!(args.opt("package") instanceof String target) || target.isBlank()
-                || (text != null && (!(text instanceof String label) || label.isEmpty()))
-                || (viewId != null && (!(viewId instanceof String view) || view.isEmpty()))
-                || (enabled != null && (!(enabled instanceof Boolean) || (text == null && viewId == null))))
-            throw new IOException("Expected an Android package and optional text or viewId. The enabled filter requires a selector and a boolean.");
+                || (enabled != null && (!(enabled instanceof Boolean) || !hasSelector)))
+            throw new IOException("Expected an Android package. The enabled filter requires a selector and a boolean.");
         return obj("waitForPackage", target, "waitForText", args.optString("text"),
-            "waitForViewId", args.optString("viewId"), "waitForEnabled", enabled, "screenshot", false);
+            "waitForViewId", args.optString("viewId"), "waitForDescription", args.optString("description"),
+            "waitForStateDescription", args.optString("stateDescription"), "waitForEnabled", enabled, "screenshot", false);
     }
-    boolean hasVisibleNode(String text, String viewId, Boolean enabled) {
-        if (text.isEmpty() && viewId.isEmpty() && enabled == null) return true;
+    boolean hasVisibleNode(JSONObject probe) {
+        String text = probe.optString("waitForText"), viewId = probe.optString("waitForViewId");
+        String description = probe.optString("waitForDescription"), stateDescription = probe.optString("waitForStateDescription");
+        Boolean enabled = probe.opt("waitForEnabled") instanceof Boolean state ? state : null;
+        if (text.isEmpty() && viewId.isEmpty() && description.isEmpty() && stateDescription.isEmpty() && enabled == null) return true;
         JSONArray visible = data.optJSONArray("nodes");
         for (int i = 0; i < visible.length(); i++) {
             JSONObject node = visible.optJSONObject(i);
             if (!node.optBoolean("password") && (text.isEmpty() || text.equals(node.opt("text")))
                     && (viewId.isEmpty() || viewId.equals(node.opt("viewId")))
+                    && (description.isEmpty() || description.equals(node.opt("description")))
+                    && (stateDescription.isEmpty() || stateDescription.equals(node.opt("stateDescription")))
                     && (enabled == null || enabled.equals(node.opt("enabled")))) return true;
         }
         return false;

@@ -181,18 +181,51 @@ public class PhoneUseTest {
         Shadows.shadowOf(root).addChild(row);
         Shadows.shadowOf(root).addChild(password);
         try (PhoneScreen screen = new PhoneScreen(root, 7, 400, 800)) {
-            assertTrue(screen.hasVisibleNode("Ready", "", null));
-            assertTrue(screen.hasVisibleNode("", "test.app:id/target", null));
-            assertFalse(screen.hasVisibleNode("Ready", "test.app:id/target", null));
-            assertFalse(screen.hasVisibleNode("[password]", "test.app:id/target", true));
-            assertFalse(screen.hasVisibleNode("Ready", "null", null));
-            assertTrue(screen.hasVisibleNode("Loading", "test.app:id/target", null));
-            assertFalse(screen.hasVisibleNode("Loading", "test.app:id/target", true));
-            assertTrue(screen.hasVisibleNode("Loading", "test.app:id/target", false));
+            assertTrue(screen.hasVisibleNode(obj("waitForText", "Ready")));
+            assertTrue(screen.hasVisibleNode(obj("waitForViewId", "test.app:id/target")));
+            assertFalse(screen.hasVisibleNode(obj("waitForText", "Ready", "waitForViewId", "test.app:id/target")));
+            assertFalse(screen.hasVisibleNode(obj("waitForText", "[password]", "waitForViewId", "test.app:id/target", "waitForEnabled", true)));
+            assertFalse(screen.hasVisibleNode(obj("waitForText", "Ready", "waitForViewId", "null")));
+            assertTrue(screen.hasVisibleNode(obj("waitForText", "Loading", "waitForViewId", "test.app:id/target")));
+            assertFalse(screen.hasVisibleNode(obj("waitForText", "Loading", "waitForViewId", "test.app:id/target", "waitForEnabled", true)));
+            assertTrue(screen.hasVisibleNode(obj("waitForText", "Loading", "waitForViewId", "test.app:id/target", "waitForEnabled", false)));
         } finally {
             password.recycle();
             row.recycle();
             label.recycle();
+            root.recycle();
+        }
+    }
+    @Test public void screenWaitMatchesAnIconAndItsOwnExposedState() throws Exception {
+        AccessibilityNodeInfo root = itemOnScreen("", new Rect(0, 0, 400, 800));
+        AccessibilityNodeInfo icon = itemOnScreen("", new Rect(0, 20, 70, 70));
+        AccessibilityNodeInfo other = itemOnScreen("", new Rect(80, 20, 150, 70));
+        AccessibilityNodeInfo password = itemOnScreen("", new Rect(0, 80, 140, 100));
+        icon.setContentDescription("Play voice note");
+        icon.setViewIdResourceName("test.app:id/first");
+        other.setContentDescription("Play another voice note");
+        password.setContentDescription("Password only");
+        password.setPassword(true);
+        if (Build.VERSION.SDK_INT >= 30) {
+            icon.setStateDescription("Paused");
+            other.setStateDescription("Playing");
+            password.setStateDescription("Password state");
+        }
+        Shadows.shadowOf(root).addChild(icon);
+        Shadows.shadowOf(root).addChild(other);
+        Shadows.shadowOf(root).addChild(password);
+        try (PhoneScreen screen = new PhoneScreen(root, 7, 400, 800)) {
+            assertTrue(screen.hasVisibleNode(PhoneScreen.waitProbe(obj("package", "test.app", "description", "Play voice note", "enabled", true))));
+            assertFalse(screen.hasVisibleNode(PhoneScreen.waitProbe(obj("package", "test.app", "description", "Play voice note", "stateDescription", "Playing"))));
+            assertEquals(Build.VERSION.SDK_INT >= 30, screen.hasVisibleNode(PhoneScreen.waitProbe(obj("package", "test.app",
+                "viewId", "test.app:id/first", "description", "Play voice note", "stateDescription", "Paused"))));
+            assertFalse(screen.hasVisibleNode(PhoneScreen.waitProbe(obj("package", "test.app", "description", "[password]"))));
+            assertFalse(screen.hasVisibleNode(PhoneScreen.waitProbe(obj("package", "test.app", "description", "Password only"))));
+            assertFalse(screen.hasVisibleNode(PhoneScreen.waitProbe(obj("package", "test.app", "stateDescription", "Password state"))));
+        } finally {
+            password.recycle();
+            other.recycle();
+            icon.recycle();
             root.recycle();
         }
     }
@@ -201,6 +234,9 @@ public class PhoneUseTest {
         assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "enabled", true)));
         assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "text", "Wait", "enabled", "true")));
         assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "text", "Wait", "enabled", null)));
+        assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "description", "")));
+        assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "stateDescription", false)));
+        assertThrows(IOException.class, () -> PhoneScreen.waitProbe(obj("package", "test.app", "stateDescription", null)));
     }
     private static AccessibilityNodeInfo itemOnScreen(String text, Rect bounds) {
         AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain(new android.view.View(RuntimeEnvironment.getApplication()));

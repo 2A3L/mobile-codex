@@ -146,7 +146,8 @@ class AndroidControlClientTests(unittest.TestCase):
 
     def test_wait_screen_sends_all_filters_and_returns_the_first_fresh_snapshot(self):
         target = {"package": "test.requested"}
-        selectors = {"viewId": "test.requested:id/output", "text": "Canción 山", "enabled": False}
+        selectors = {"viewId": "test.requested:id/output", "text": "Canción 山", "description": "Reproducción",
+                     "stateDescription": "En pausa", "enabled": False}
         probe = {**target, **selectors}
         ready = {**target, "snapshotId": "fresh", "nodes": [{"id": "n14", **selectors}]}
         replies = [tool_reply(json.dumps(value)) for value in ({"status": "waiting"}, {"status": "waiting"}, ready)]
@@ -162,6 +163,15 @@ class AndroidControlClientTests(unittest.TestCase):
                 result = subprocess.run(command, capture_output=True, text=True, timeout=5)
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 self.assertIn("enabled filter requires a selector and a boolean", result.stderr)
+
+    def test_wait_screen_rejects_invalid_accessibility_selectors_before_connecting(self):
+        for options in ({"description": ""}, {"stateDescription": False}, {"stateDescription": None}):
+            with self.subTest(options=options):
+                command = [sys.executable, str(CLIENT), "--socket", "no-server", "--session", SESSION,
+                           "wait-screen", json.dumps({"package": "test.requested", **options})]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("nonempty node selectors", result.stderr)
 
     def test_wait_screen_times_out_and_does_not_return_an_old_tree(self):
         waiting = {"status": "waiting"}
