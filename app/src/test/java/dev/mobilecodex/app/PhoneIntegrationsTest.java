@@ -202,6 +202,42 @@ public class PhoneIntegrationsTest {
         assertNull(context.started);
     }
 
+    @Test public void urlLaunchKeepsEncodedDataAndResolvesOnlyBrowsableHandlers() throws Exception {
+        ActivityRecorder context = new ActivityRecorder();
+        String url = "HTTPS://example.test/cafe\u0301?state=a%2Fb%26c#section";
+        PhoneIntegrations.openUrl(context, url, () -> {});
+        Intent intent = context.started;
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+        assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE));
+        assertEquals("https://example.test/cafe\u0301?state=a%2Fb%26c#section", intent.getDataString());
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, intent.getFlags());
+        assertNull(intent.getPackage());
+        assertNull(intent.getComponent());
+        assertNull(intent.getSelector());
+        assertNull(intent.getExtras());
+        assertNull(intent.getClipData());
+
+        context.started = null;
+        String message = "Turn ended before launch";
+        assertEquals(message, assertThrows(IOException.class,
+            () -> PhoneIntegrations.openUrl(context, url, () -> { throw new IOException(message); })).getMessage());
+        assertNull(context.started);
+    }
+
+    @Test public void ambiguousOrNonWebLinksFailBeforeDispatchWithoutEchoingInput() throws Exception {
+        ActivityRecorder context = new ActivityRecorder();
+        for (String url : List.of("", "//example.test", "https:example.test", "https://a@b.test/secret",
+                "https://a%40b.test/secret", "https://example.test:/", "http://example.test:0/",
+                "https://example.test:65536/", "https://example.test/bad%", "javascript:alert(1)",
+                "file:///tmp/secret", "content://example.test/something", "intent://example.test/#Intent;scheme=https;end",
+                "https://example.test/" + "x".repeat(8192))) {
+            IOException failure = assertThrows(IOException.class, () -> PhoneIntegrations.openUrl(context, url,
+                () -> fail("Invalid URL must not reach the dispatch gate")));
+            assertEquals(context.getString(R.string.phone_url_invalid), failure.getMessage());
+            assertNull(context.started);
+        }
+    }
+
     private static MediaController controller(Context context, MediaSession session, int state, String title) {
         MediaController controller = new MediaController(context, session.getSessionToken());
         var shadow = Shadows.shadowOf(controller);

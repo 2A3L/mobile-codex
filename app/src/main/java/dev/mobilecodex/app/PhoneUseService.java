@@ -512,6 +512,14 @@ public final class PhoneUseService extends AccessibilityService {
             permission.check();
             startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); invalidate(); success(future, ticket, obj("accepted", true, "package", name)); return;
         }
+        if (action.equals("open_url")) {
+            if (args.length() != 2 || !(args.opt("url") instanceof String url))
+                throw new IOException(getString(R.string.phone_url_invalid));
+            PhoneIntegrations.openUrl(this, url, permission);
+            invalidate();
+            success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
+            return;
+        }
         if (screen == null) throw new IOException(t("mobile_phone_screen으로 화면을 먼저 읽어 주세요."));
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) throw new IOException(t("활성 화면이 없습니다."));

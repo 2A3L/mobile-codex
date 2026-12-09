@@ -18,6 +18,8 @@ import android.os.Process;
 import android.provider.Settings;
 import android.util.Patterns;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import static dev.mobilecodex.app.core.Json.obj;
@@ -136,6 +138,24 @@ final class PhoneIntegrations {
         permission.check();
         launch(context, intent, R.string.phone_music_unavailable);
         return obj("status", "dispatched");
+    }
+
+    static void openUrl(Context context, String raw, PhoneUseService.ActionPermission permission) throws IOException {
+        URI url;
+        try {
+            if (raw.length() > 8192) throw new IOException(context.getString(R.string.phone_url_invalid));
+            url = new URI(raw).parseServerAuthority();
+        } catch (URISyntaxException invalid) {
+            throw new IOException(context.getString(R.string.phone_url_invalid));
+        }
+        if (!("http".equalsIgnoreCase(url.getScheme()) || "https".equalsIgnoreCase(url.getScheme()))
+                || url.getHost() == null || url.getRawUserInfo() != null || url.getRawAuthority().endsWith(":")
+                || url.getPort() == 0 || url.getPort() > 65535)
+            throw new IOException(context.getString(R.string.phone_url_invalid));
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(raw).normalizeScheme())
+            .addCategory(Intent.CATEGORY_BROWSABLE);
+        permission.check();
+        launch(context, intent, R.string.phone_url_unavailable);
     }
 
     private static ComponentName listener(Context context) {
