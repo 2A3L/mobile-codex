@@ -19,9 +19,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import dev.mobilecodex.app.core.LocalFileLink;
 import dev.mobilecodex.app.core.ProjectRegistry;
 import dev.mobilecodex.app.core.WorkspacePath;
@@ -32,6 +34,7 @@ public final class DocumentStore {
     public static final int TEXT_LIMIT = 1024 * 1024;
     private static final int BACKUP_LIMIT = 32 * 1024 * 1024;
     private static final int TREE_MUTATION_LIMIT = 10_000;
+    private static final long SHARED_FILE_LIMIT = 128L * 1024 * 1024;
     private final Context context;
     private Uri tree;
     private String label = "Codex";
@@ -532,6 +535,43 @@ public final class DocumentStore {
         if ((file.flags & Document.FLAG_VIRTUAL_DOCUMENT) != 0)
             throw new IOException(context.getString(R.string.phone_file_unsupported));
         return file.uri;
+    }
+
+    /** Imports into the default Codex workspace, independent of the currently selected project. */
+    String saveSharedFile(InputStream input, String displayName, BooleanSupplier cancelled,
+                          PhoneUseService.ActionPermission publishPermission) throws IOException {
+        if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+        String name = AttachmentStore.safeName(displayName);
+        if (name.startsWith(".")) name = "file-" + name;
+        Path staging = Files.createTempDirectory(context.getCacheDir().toPath(), "codex-share-");
+        Path file = staging.resolve(name);
+        try {
+            try (OutputStream output = Files.newOutputStream(file)) {
+                byte[] buffer = new byte[32768];
+                long size = 0;
+                while (true) {
+                    if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+                    int count = input.read(buffer);
+                    if (count < 0) break;
+                    size += count;
+                    if (size > SHARED_FILE_LIMIT) throw new IOException(context.getString(R.string.phone_shared_file_too_large));
+                    output.write(buffer, 0, count);
+                }
+            }
+            if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+            Path parent = Files.createDirectories(local("shared").toPath());
+            String folder = UUID.randomUUID().toString();
+            Path destination = local("shared/" + folder).toPath();
+            if (!parent.equals(destination.getParent()) || Files.exists(destination, LinkOption.NOFOLLOW_LINKS))
+                throw new IOException(context.getString(R.string.phone_shared_file_error));
+            publishPermission.check();
+            if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+            Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE);
+            return "shared/" + folder + "/" + name;
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(staging);
+        }
     }
     public synchronized Mutation prepare(String operation, JSONObject args) throws Exception {
         if (generalSelected()) return prepareLocal(operation, args);

@@ -294,6 +294,32 @@ public class PhoneIntegrationsTest {
         assertNull(context.started);
     }
 
+    @Test public void inboundShareRequiresAnExplicitGrantForOneExternalFile() throws Exception {
+        ActivityRecorder app = new ActivityRecorder();
+        Uri external = Uri.parse("content://test.sender/report");
+        Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, external);
+        app.granted = external;
+        assertThrows(IOException.class, () -> SharedWorkspaceFileActivity.sharedUri(app, share));
+        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        assertEquals(external, SharedWorkspaceFileActivity.sharedUri(app, share));
+        Uri other = Uri.parse("content://test.sender/other");
+        share.setClipData(ClipData.newRawUri("", other));
+        assertThrows(IOException.class, () -> SharedWorkspaceFileActivity.sharedUri(app, share));
+        share.setClipData(ClipData.newRawUri("", external));
+        share.removeExtra(Intent.EXTRA_STREAM);
+        assertEquals(external, SharedWorkspaceFileActivity.sharedUri(app, share));
+        share.putExtra(Intent.EXTRA_STREAM, external);
+        share.getClipData().addItem(new ClipData.Item(other));
+        assertThrows(IOException.class, () -> SharedWorkspaceFileActivity.sharedUri(app, share));
+        share.setClipData(null);
+        app.granted = null;
+        assertThrows(IOException.class, () -> SharedWorkspaceFileActivity.sharedUri(app, share));
+        Uri own = Uri.parse("content://0@" + WorkspaceFileProvider.authority(app) + "/workspace/report.txt");
+        app.granted = own;
+        share.putExtra(Intent.EXTRA_STREAM, own);
+        assertThrows(IOException.class, () -> SharedWorkspaceFileActivity.sharedUri(app, share));
+    }
+
     private static MediaController controller(Context context, MediaSession session, int state, String title) {
         MediaController controller = new MediaController(context, session.getSessionToken());
         var shadow = Shadows.shadowOf(controller);

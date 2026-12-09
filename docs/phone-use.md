@@ -66,6 +66,8 @@ To open a document or media file, use `mobile_phone_action` or `androidctl actio
 
 To prepare a requested attachment, use `mobile_phone_action` or `androidctl action` with `{"action":"share_file","path":"reports/result.pdf"}`. Android shows its Sharesheet and waits for a selection, even when one app can handle the file. Inspect the screen to verify the attachment is ready. The chosen app handles any further steps.
 
+To bring a file into Codex from another app, choose **Save to Mobile Codex** in Android's Sharesheet, then **Save file**. The card shows the relative path of the local copy in the default **Codex** workspace. Use that workspace to open the `shared/` path from the terminal or ask the assistant to work with it. The import accepts one granted file up to 128 MiB and gives repeated filenames distinct paths.
+
 ## Behavior and boundaries
 
 - UI changes invalidate observations. Node/coordinate actions require the most recent snapshot, correct app/window, screen size and a capture less than 30 seconds old. Nodes must still be enabled, visible, refreshable and in the same bounds. Each action consumes its observation; the next screen action needs another observation. A stale observation reports an error rather than guessing a target.

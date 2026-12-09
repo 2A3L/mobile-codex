@@ -2,8 +2,10 @@ package dev.mobilecodex.app;
 
 import android.app.Application;
 import android.content.Context;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import org.json.JSONArray;
@@ -74,6 +76,39 @@ public class DocumentStoreGeneralSafetyTest {
         assertThrows(IOException.class, () -> store.workspaceFileUri(file.getAbsolutePath()));
         assertThrows(IOException.class, () -> store.workspaceFileUri(path("escape.txt")));
         assertThrows(IllegalArgumentException.class, () -> store.workspaceFileUri("../viewer-outside.txt"));
+    }
+
+    @Test public void sharedCopiesKeepExactBytesAndPublishOnlyCompleteFiles() throws Exception {
+        DocumentStore store = store();
+        byte[] original = {0, 1, (byte) 0xff};
+        String first = store.saveSharedFile(new ByteArrayInputStream(original), "../../escape.txt", () -> false, () -> {});
+        String second = store.saveSharedFile(new ByteArrayInputStream(new byte[]{42}), "../../escape.txt", () -> false, () -> {});
+        assertNotEquals(first, second);
+        assertTrue(first.matches("shared/[0-9a-f-]+/file-\\.\\._\\.\\._escape\\.txt"));
+        File root = store.directDirectory();
+        File firstFile = new File(root, first), secondFile = new File(root, second);
+        try {
+            assertArrayEquals(original, Files.readAllBytes(firstFile.toPath()));
+            assertArrayEquals(new byte[]{42}, Files.readAllBytes(secondFile.toPath()));
+            File shared = new File(root, "shared");
+            int before = shared.list().length;
+            var cancel = new java.util.concurrent.atomic.AtomicBoolean();
+            var source = new ByteArrayInputStream(original) {
+                @Override public int read(byte[] bytes) throws IOException {
+                    int count = super.read(bytes);
+                    cancel.set(true);
+                    return count;
+                }
+            };
+            assertThrows(InterruptedIOException.class, () -> store.saveSharedFile(source, "partial.txt", cancel::get, () -> {}));
+            assertThrows(IOException.class, () -> store.saveSharedFile(new ByteArrayInputStream(original), "revoked.txt", () -> false,
+                () -> { throw new IOException("The read grant was revoked before publication"); }));
+            assertEquals(before, shared.list().length);
+            assertArrayEquals(original, Files.readAllBytes(firstFile.toPath()));
+        } finally {
+            delete(firstFile.getParentFile());
+            delete(secondFile.getParentFile());
+        }
     }
 
     @Test public void symlinkReadWriteAndRecursiveDeleteFailBeforeAnyLocalDeletion() throws Exception {

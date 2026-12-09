@@ -83,7 +83,7 @@ class AttachmentStore {
     private static String hex(byte[] bytes) {
         StringBuilder result = new StringBuilder(); for (byte value : bytes) result.append(String.format("%02x", value & 255)); return result.toString();
     }
-    private static String safeName(String name) {
+    static String safeName(String name) {
         String cleaned = name == null ? "attachment" : name.replaceAll("[\\\\/\\p{Cntrl}:*?\"<>|]", "_");
         if (cleaned.isBlank() || cleaned.equals(".") || cleaned.equals("..")) cleaned = "attachment";
         if (cleaned.equals("metadata.json") || cleaned.equals("metadata.tmp") || cleaned.equals("content.tmp")) cleaned = "file-" + cleaned;
