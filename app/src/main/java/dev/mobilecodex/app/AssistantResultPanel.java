@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.PixelFormat;
@@ -19,6 +20,7 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import dev.mobilecodex.app.Engine.AssistantControlResult;
 
 import androidx.core.content.ContextCompat;
 
@@ -45,8 +47,16 @@ final class AssistantResultPanel implements Engine.Ui {
     private LinearLayout card;
     private TextView title, body, read, followUp, stop;
     private ScrollView scroll;
-    private AlertDialog controlDialog;
-    private BooleanSupplier controlClaim;
+    private ControlPrompt controlPrompt;
+
+    private static final class ControlPrompt {
+        AlertDialog dialog;
+        AssistantControlResult result;
+
+        void resolve(AssistantControlResult decision) {
+            if (result == null) result = decision;
+        }
+    }
 
     AssistantResultPanel(Context context, Engine engine) {
         this.context = context.getApplicationContext();
@@ -64,7 +74,7 @@ final class AssistantResultPanel implements Engine.Ui {
     void detachOverlay(PhoneUseService service) {
         if (overlay != service) return;
         engine.cancelAssistantApproval(requestId);
-        cancelControl();
+        cancelControl(AssistantControlResult.DISCONNECTED);
         remove();
         overlay = null;
     }
@@ -199,42 +209,48 @@ final class AssistantResultPanel implements Engine.Ui {
         speech.speak(text);
     }
 
-    void requestControl(String id, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
+    void requestControl(String id, BooleanSupplier claimApproval, Consumer<AssistantControlResult> finished) {
         PhoneUseService service = overlay;
-        if (service == null || !waiting || !requestId.equals(id) || !canPresent() || controlDialog != null) {
-            finished.accept(false);
+        if (service == null || !waiting || !requestId.equals(id) || !canPresent() || controlPrompt != null) {
+            finished.accept(AssistantControlResult.NOT_GRANTED);
             return;
         }
-        boolean[] granted = {false};
+        ControlPrompt prompt = new ControlPrompt();
+        Runnable decline = () -> prompt.resolve(AssistantControlResult.NOT_GRANTED);
         AlertDialog dialog = PhoneUseService.controlConsent(service, () -> {
-            if (overlay != service || controlClaim != claimApproval || !waiting || !requestId.equals(id) || !canPresent()) return;
+            if (controlPrompt != prompt || prompt.result != null || !prompt.dialog.isShowing() || overlay != service
+                    || !waiting || !requestId.equals(id) || !canPresent()) return;
             try {
-                granted[0] = service.enableFromUi(claimApproval);
+                if (service.enableFromUi(claimApproval)) prompt.resolve(AssistantControlResult.GRANTED);
             } catch (Exception failure) {
                 android.widget.Toast.makeText(service, failure.getMessage(), android.widget.Toast.LENGTH_LONG).show();
             }
-        }, () -> {}).create();
-        Runnable timeout = dialog::dismiss;
+            decline.run();
+        }, decline).create();
+        prompt.dialog = dialog;
+        Runnable timeout = () -> { decline.run(); dialog.dismiss(); };
         dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
         dialog.setOnDismissListener(ignored -> {
             main.removeCallbacks(timeout);
-            if (controlDialog == dialog) {
-                controlDialog = null;
-                controlClaim = null;
+            if (controlPrompt == prompt) {
+                controlPrompt = null;
                 service.scheduleAssistantProgress();
             }
-            finished.accept(granted[0]);
+            decline.run();
+            finished.accept(prompt.result);
         });
-        controlDialog = dialog;
-        controlClaim = claimApproval;
+        controlPrompt = prompt;
         try {
             dialog.show();
+            dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(view -> {
+                decline.run();
+                dialog.dismiss();
+            });
             main.postDelayed(timeout, CONTROL_PROMPT_TIMEOUT_MS);
         } catch (WindowManager.BadTokenException unavailable) {
             dialog.setOnDismissListener(null);
-            controlDialog = null;
-            controlClaim = null;
-            finished.accept(false);
+            controlPrompt = null;
+            finished.accept(AssistantControlResult.NOT_GRANTED);
         }
     }
 
@@ -243,12 +259,15 @@ final class AssistantResultPanel implements Engine.Ui {
     }
 
     void cancelControl() {
-        controlClaim = null;
-        if (controlDialog != null) {
-            AlertDialog dialog = controlDialog;
-            controlDialog = null;
-            dialog.dismiss();
-        }
+        cancelControl(AssistantControlResult.NOT_GRANTED);
+    }
+
+    private void cancelControl(AssistantControlResult decision) {
+        ControlPrompt prompt = controlPrompt;
+        if (prompt == null) return;
+        controlPrompt = null;
+        if (prompt.dialog.isShowing()) prompt.resolve(decision);
+        prompt.dialog.dismiss();
     }
 
     private void showProgress(String id, String update) {
@@ -259,7 +278,7 @@ final class AssistantResultPanel implements Engine.Ui {
     }
 
     void restoreProgress() {
-        if (!waiting || !hiddenForControl || overlay == null || !canPresent() || controlDialog != null
+        if (!waiting || !hiddenForControl || overlay == null || !canPresent() || controlPrompt != null
                 || engine.assistantApprovalVisible() || !overlay.canShowAssistantProgress()) return;
         hiddenForControl = false;
         render();

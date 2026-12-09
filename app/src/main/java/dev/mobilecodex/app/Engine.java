@@ -63,7 +63,8 @@ public final class Engine {
     interface TestTransport { JSONObject call(String method, JSONObject params) throws Exception; }
     interface TestAgentTransport { void handle(String action, JSONObject args, Reply reply); }
     interface ExternalPhonePlanFactory { ExternalPhoneActions.Plan create(Context context, String tool, JSONObject args) throws Exception; }
-    interface AssistantControlPrompt { void request(String requestId, Object binding, BooleanSupplier claim, Consumer<Boolean> answer); }
+    enum AssistantControlResult { GRANTED, NOT_GRANTED, DISCONNECTED }
+    interface AssistantControlPrompt { void request(String requestId, Object binding, BooleanSupplier claim, Consumer<AssistantControlResult> answer); }
     interface AssistantApprovalLauncher { boolean launch(String approvalId); }
     public static final class Approval {
         public final String id = UUID.randomUUID().toString();
@@ -132,7 +133,7 @@ public final class Engine {
     private static final class AssistantPermissions {
         volatile boolean revoked;
         Object promptedBinding;
-        boolean controlGranted;
+        AssistantControlResult lastConsent = AssistantControlResult.NOT_GRANTED;
     }
     private static final class AssistantTurn {
         final String requestId, localThread, remoteThread, turnId;
@@ -205,7 +206,7 @@ public final class Engine {
     private static final String ASSISTANT_TURN_CONTEXT =
         "This turn comes from the Android system voice assistant. Your final reply is shown in a visible card over the current phone app and read aloud. "
         + "Carry out requests to act on the phone with the Android tools and report what happened briefly. "
-        + "For actions on the phone, call mobile_phone_status before acting. The voice assistant can ask for phone control through its native consent panel in the same turn. Wait for the tool result before proceeding. If Accessibility reconnects after control was granted, call mobile_phone_status again for fresh consent and androidctl arguments. Respect a decline or stop. "
+        + "For actions on the phone, call mobile_phone_status before acting. The voice assistant can ask for phone control through its native consent panel in the same turn. Wait for the tool result before proceeding. If control was granted and then lost or the result reports consentInterrupted, wait for Accessibility to reconnect before calling mobile_phone_status again for fresh consent and androidctl arguments. Respect a decline or stop. "
         + "If the task combines terminal work such as SSH with Android actions, use the androidctl argv returned by mobile_phone_status in the local Codex shell. "
         + "When an essential detail is unclear, use request_user_input if it is available. Ask for the missing detail, never credentials or secrets. If the user cancels or does not answer, leave the ambiguous action pending and explain what you still need. "
         + "If the user only wants specific text displayed on the phone screen, put exactly that text in your final reply, with no quotes, markup or explanation. "
@@ -3424,6 +3425,10 @@ public final class Engine {
     }
     private JSONObject phoneStatusForTurn(RpcClient connection, String local, String remote, String turn) throws Exception {
         JSONObject value = phoneStatus();
+        AssistantTurn assistant = assistantTurn;
+        if (assistant != null && assistant.matches(remote, turn) && inAssistantControlScope(connection, assistant) && phoneTurnOpen(assistant.phoneTurn)
+                && assistant.permissions.lastConsent == AssistantControlResult.DISCONNECTED)
+            value.put("consentInterrupted", true);
         if (value.optBoolean("enabled") && inPhoneCliScope(connection, local, remote, turn)) {
             try {
                 PhoneUseService.CliConsent consent = PhoneUseService.cliConsent();
@@ -3671,18 +3676,18 @@ public final class Engine {
         AssistantTurn turn = assistantTurn;
         if (turn == null || assistantControl != null || assistantApproval != null || externalPhoneAction != null ||
             !turn.matches(params.optString("threadId"), params.optString("turnId")) ||
-            !inAssistantControlScope(connection, turn)) return false;
+            !inAssistantControlScope(connection, turn) || !phoneTurnOpen(turn.phoneTurn)) return false;
         AssistantPermissions permissions = turn.permissions;
         Object binding = PhoneUseService.controlBinding();
         if (binding == null || permissions.promptedBinding == binding ||
-                (permissions.promptedBinding != null && !permissions.controlGranted)) return false;
+                (permissions.promptedBinding != null && permissions.lastConsent == AssistantControlResult.NOT_GRANTED)) return false;
         JSONObject status = PhoneUseService.status(context);
         if (!status.optBoolean("connected") || status.optBoolean("enabled") || PhoneUseService.controlBinding() != binding)
             return false;
         try { PhoneUseService.requireUnlocked(context); }
         catch (IOException locked) { return false; }
         permissions.promptedBinding = binding;
-        permissions.controlGranted = false;
+        permissions.lastConsent = AssistantControlResult.NOT_GRANTED;
         AssistantControl pending = new AssistantControl(turn, connection, id, binding);
         assistantControl = pending;
         pending.deadline = approvalTimer.schedule(() -> cancelAssistantControl(pending), 30, TimeUnit.SECONDS);
@@ -3691,11 +3696,11 @@ public final class Engine {
                 () -> assistantTurn == turn && !permissions.revoked && phoneTurnOpen(turn.phoneTurn) &&
                     PhoneUseService.controlBinding() == binding &&
                     pending.decision.compareAndSet(AssistantControl.PENDING, AssistantControl.CLAIMED),
-                accepted -> {
-                    if (!io.isShutdown()) io.execute(() -> finishAssistantControl(pending, Boolean.TRUE.equals(accepted)));
+                result -> {
+                    if (!io.isShutdown()) io.execute(() -> finishAssistantControl(pending, result));
                 });
         } catch (RuntimeException unavailable) {
-            finishAssistantControl(pending, false);
+            finishAssistantControl(pending, AssistantControlResult.NOT_GRANTED);
         }
         return true;
     }
@@ -3705,21 +3710,29 @@ public final class Engine {
     }
     private void cancelAssistantControl(AssistantControl pending) {
         if (pending.decision.getAndSet(AssistantControl.CANCELLED) == AssistantControl.CANCELLED) return;
-        try { PhoneUseService.cancelAssistantControl(pending.turn.requestId); }
-        finally { if (!io.isShutdown()) io.execute(() -> finishAssistantControl(pending, false)); }
+        try { PhoneUseService.cancelAssistantControl(pending.turn.requestId, pending.binding); }
+        finally { if (!io.isShutdown()) io.execute(() -> finishAssistantControl(pending, AssistantControlResult.NOT_GRANTED)); }
     }
-    private void finishAssistantControl(AssistantControl pending, boolean accepted) {
+    private void finishAssistantControl(AssistantControl pending, AssistantControlResult result) {
         if (assistantControl != pending) return;
         assistantControl = null;
         if (pending.deadline != null) pending.deadline.cancel(false);
-        boolean approved = pending.decision.getAndSet(AssistantControl.CANCELLED) == AssistantControl.CLAIMED
-            && accepted && inAssistantControlScope(pending.connection, pending.turn);
+        int decision = pending.decision.getAndSet(AssistantControl.CANCELLED);
+        boolean active = inAssistantControlScope(pending.connection, pending.turn) && phoneTurnOpen(pending.turn.phoneTurn);
+        boolean approved = active && decision == AssistantControl.CLAIMED && result == AssistantControlResult.GRANTED;
+        boolean interrupted = active && decision == AssistantControl.PENDING && result == AssistantControlResult.DISCONNECTED;
         try {
             if (pending.connection.isClosed()) return;
-            if (approved) pending.turn.permissions.controlGranted = true;
-            JSONObject response = approved && PhoneUseService.controlBinding() == pending.binding
-                ? phoneStatusForTurn(pending.connection, pending.turn.localThread, pending.turn.remoteThread, pending.turn.turnId)
-                : ToolCatalog.result(true, phoneStatus().toString());
+            if (approved) pending.turn.permissions.lastConsent = AssistantControlResult.GRANTED;
+            if (interrupted) pending.turn.permissions.lastConsent = AssistantControlResult.DISCONNECTED;
+            JSONObject response;
+            if (approved && PhoneUseService.controlBinding() == pending.binding) {
+                response = phoneStatusForTurn(pending.connection, pending.turn.localThread, pending.turn.remoteThread, pending.turn.turnId);
+            } else {
+                JSONObject status = phoneStatus();
+                if (interrupted) status.put("consentInterrupted", true);
+                response = ToolCatalog.result(true, status.toString());
+            }
             pending.connection.respond(pending.id, response);
         } catch (Exception error) {
             try { pending.connection.respond(pending.id, ToolCatalog.result(false, unwrap(error).getMessage())); }

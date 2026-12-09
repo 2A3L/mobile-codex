@@ -25,6 +25,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import dev.mobilecodex.app.Engine.AssistantControlResult;
 import dev.mobilecodex.app.core.PhoneControlGate;
 import dev.mobilecodex.app.core.ToolCatalog;
 import static dev.mobilecodex.app.core.Json.*;
@@ -112,18 +113,20 @@ public final class PhoneUseService extends AccessibilityService {
             main.postAtTime(restoreAssistantProgress, restoreAt);
         });
     }
-    static void requestAssistantControl(String requestId, Object expectedBinding, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
+    static void requestAssistantControl(String requestId, Object expectedBinding, BooleanSupplier claimApproval, Consumer<AssistantControlResult> finished) {
         PhoneUseService service = instance;
-        if (service == null) { finished.accept(false); return; }
+        if (service == null) { finished.accept(AssistantControlResult.DISCONNECTED); return; }
         service.main.post(() -> {
-            if (service != instance || service.binding != expectedBinding || assistantResult == null) finished.accept(false);
+            if (service != instance || service.binding != expectedBinding) finished.accept(AssistantControlResult.DISCONNECTED);
+            else if (assistantResult == null) finished.accept(AssistantControlResult.NOT_GRANTED);
             else assistantResult.requestControl(requestId, claimApproval, finished);
         });
     }
-    static void cancelAssistantControl(String requestId) {
+    static void cancelAssistantControl(String requestId, Object expectedBinding) {
         PhoneUseService service = instance;
         if (service != null) service.main.post(() -> {
-            if (assistantResult != null) assistantResult.cancelControl(requestId);
+            if (service == instance && service.binding == expectedBinding && assistantResult != null)
+                assistantResult.cancelControl(requestId);
         });
     }
     private static void closeAssistantResult() {

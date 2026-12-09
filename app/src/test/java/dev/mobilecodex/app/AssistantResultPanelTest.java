@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import dev.mobilecodex.app.Engine.AssistantControlResult;
 
 import static dev.mobilecodex.app.core.Json.obj;
 import static org.junit.Assert.assertEquals;
@@ -224,9 +225,9 @@ public class AssistantResultPanelTest {
     @Test public void authorizesControlOnlyFromTheVisibleCurrentRequest() throws Exception {
         service.onServiceConnected();
         panel.begin("current");
-        List<Boolean> results = new ArrayList<>();
+        List<AssistantControlResult> results = new ArrayList<>();
         panel.requestControl("other", () -> { throw new AssertionError("Wrong request"); }, results::add);
-        assertEquals(List.of(false), results);
+        assertEquals(List.of(AssistantControlResult.NOT_GRANTED), results);
 
         panel.requestControl("current", () -> true, results::add);
         var dialog = ShadowAlertDialog.getLatestAlertDialog();
@@ -236,13 +237,13 @@ public class AssistantResultPanelTest {
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertTrue(PhoneUseService.status(service).getBoolean("enabled"));
-        assertEquals(List.of(false, true), results);
+        assertEquals(List.of(AssistantControlResult.NOT_GRANTED, AssistantControlResult.GRANTED), results);
     }
 
     @Test public void anExpiredConsentDoesNotEnableControlEvenIfItsButtonIsInvoked() throws Exception {
         service.onServiceConnected();
         panel.begin("current");
-        List<Boolean> results = new ArrayList<>();
+        List<AssistantControlResult> results = new ArrayList<>();
         panel.requestControl("current", () -> { throw new AssertionError("Expired prompt"); }, results::add);
         var dialog = ShadowAlertDialog.getLatestAlertDialog();
         var obsolete = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
@@ -250,8 +251,28 @@ public class AssistantResultPanelTest {
         assertFalse(dialog.isShowing());
         obsolete.performClick();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
-        assertEquals(List.of(false), results);
+        assertEquals(List.of(AssistantControlResult.NOT_GRANTED), results);
         assertFalse(PhoneUseService.status(service).getBoolean("enabled"));
+    }
+
+    @Test public void unbindingPreservesTheOutcomeOfTheDialogThatJustClosed() {
+        service.onServiceConnected();
+        panel.begin("current");
+        List<AssistantControlResult> results = new ArrayList<>();
+        panel.requestControl("current", () -> { throw new AssertionError("Lost binding"); }, results::add);
+        var obsolete = ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE);
+        panel.detachOverlay(service);
+        obsolete.performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of(AssistantControlResult.DISCONNECTED), results);
+
+        panel.attachOverlay(service);
+        panel.requestControl("current", () -> { throw new AssertionError("Cancelled"); }, results::add);
+        ShadowAlertDialog.getLatestAlertDialog().cancel();
+        panel.detachOverlay(service);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(List.of(AssistantControlResult.DISCONNECTED, AssistantControlResult.NOT_GRANTED), results);
+        assertFalse(PhoneUseService.status(service).optBoolean("enabled"));
     }
 
     @Test @Config(application = MobileCodexApp.class)

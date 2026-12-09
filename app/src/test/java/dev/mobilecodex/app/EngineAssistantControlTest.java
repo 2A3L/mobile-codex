@@ -31,6 +31,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import dev.mobilecodex.app.Engine.AssistantControlResult;
 
 import dev.mobilecodex.app.core.PhoneControlGate;
 import dev.mobilecodex.app.core.RpcClient;
@@ -43,7 +44,7 @@ import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 29, application = Application.class)
 public class EngineAssistantControlTest {
-    private record Prompt(BooleanSupplier claim, Consumer<Boolean> answer) {}
+    private record Prompt(BooleanSupplier claim, Consumer<AssistantControlResult> answer) {}
     private final LinkedBlockingQueue<Prompt> prompts = new LinkedBlockingQueue<>();
     private final LinkedBlockingQueue<JSONObject> replies = new LinkedBlockingQueue<>();
     private Engine engine;
@@ -95,7 +96,7 @@ public class EngineAssistantControlTest {
         assertTrue(replies.isEmpty());
         assertTrue(prompt.claim().getAsBoolean());
         gate.enable();
-        prompt.answer().accept(true);
+        prompt.answer().accept(AssistantControlResult.GRANTED);
         assertTrue(readStatus(1).getBoolean("enabled"));
 
         gate.stop();
@@ -110,7 +111,7 @@ public class EngineAssistantControlTest {
         Prompt initial = nextPrompt();
         assertTrue(initial.claim().getAsBoolean());
         gate.enable();
-        initial.answer().accept(true);
+        initial.answer().accept(AssistantControlResult.GRANTED);
         assertTrue(readStatus(1).getBoolean("enabled"));
 
         service.onUnbind(new Intent());
@@ -121,7 +122,7 @@ public class EngineAssistantControlTest {
         Prompt recovery = nextPrompt();
         assertFalse(gate.enabled());
         assertTrue(replies.isEmpty());
-        recovery.answer().accept(false);
+        recovery.answer().accept(AssistantControlResult.NOT_GRANTED);
         assertFalse(readStatus(3).getBoolean("enabled"));
 
         service.onUnbind(new Intent());
@@ -138,22 +139,52 @@ public class EngineAssistantControlTest {
         CompletableFuture<JSONObject> stopped = new CompletableFuture<>();
         engine.handle("phone.stop", obj(), reply(stopped));
         assertFalse(prompt.claim().getAsBoolean());
-        prompt.answer().accept(true);
+        prompt.answer().accept(AssistantControlResult.GRANTED);
         assertFalse(readStatus(1).getBoolean("enabled"));
         stopped.get(5, TimeUnit.SECONDS);
         engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
         assertTrue(replies.isEmpty());
     }
 
-    @Test public void aPendingPromptCannotApproveAReplacementBinding() throws Exception {
+    @Test public void aDisconnectedUnansweredPromptNeedsFreshConsentOnTheReplacementBinding() throws Exception {
+        startVoiceTurn();
+        status(1);
+        Prompt prompt = nextPrompt();
+        service.onUnbind(new Intent());
+        prompt.answer().accept(AssistantControlResult.DISCONNECTED);
+        JSONObject interrupted = readStatus(1);
+        assertTrue(interrupted.getBoolean("consentInterrupted"));
+        assertFalse(interrupted.getBoolean("enabled"));
+        assertFalse(interrupted.has("androidctl"));
+
+        status(2);
+        assertTrue(readStatus(2).getBoolean("consentInterrupted"));
+        assertTrue(prompts.isEmpty());
+
+        service.onServiceConnected();
+        assertFalse(prompt.claim().getAsBoolean());
+        status(3);
+        Prompt replacement = nextPrompt();
+        assertFalse(gate.enabled());
+        prompt.answer().accept(AssistantControlResult.GRANTED);
+        assertTrue(replacement.claim().getAsBoolean());
+        gate.enable();
+        replacement.answer().accept(AssistantControlResult.GRANTED);
+        assertTrue(readStatus(3).getBoolean("enabled"));
+        assertTrue(replies.isEmpty());
+    }
+
+    @Test public void aRebindDoesNotTurnAnExplicitRejectionIntoAnInterruptedPrompt() throws Exception {
         startVoiceTurn();
         status(1);
         Prompt prompt = nextPrompt();
         service.onUnbind(new Intent());
         service.onServiceConnected();
-        assertFalse(prompt.claim().getAsBoolean());
-        prompt.answer().accept(false);
-        assertFalse(readStatus(1).getBoolean("enabled"));
+        prompt.answer().accept(AssistantControlResult.NOT_GRANTED);
+        assertFalse(readStatus(1).optBoolean("consentInterrupted"));
+        status(2);
+        assertFalse(readStatus(2).getBoolean("enabled"));
+        assertTrue(prompts.isEmpty());
     }
 
     @Test public void anExplicitStopRemainsRevokedAcrossReconnectionAndSteering() throws Exception {
@@ -162,7 +193,7 @@ public class EngineAssistantControlTest {
         Prompt prompt = nextPrompt();
         assertTrue(prompt.claim().getAsBoolean());
         gate.enable();
-        prompt.answer().accept(true);
+        prompt.answer().accept(AssistantControlResult.GRANTED);
         assertTrue(readStatus(1).getBoolean("enabled"));
 
         CompletableFuture<JSONObject> stopped = new CompletableFuture<>();
