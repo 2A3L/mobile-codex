@@ -33,6 +33,7 @@ import static dev.mobilecodex.app.core.Json.*;
 public final class PhoneUseService extends AccessibilityService {
     private static volatile PhoneUseService instance;
     private final PhoneControlGate gate = new PhoneControlGate();
+    private volatile Object binding = new Object();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<CompletableFuture<JSONObject>> pending = ConcurrentHashMap.newKeySet();
     private long revision;
@@ -85,11 +86,15 @@ public final class PhoneUseService extends AccessibilityService {
     static boolean launchAssistantApproval(String requestId, String approvalId) {
         return assistantResult != null && assistantResult.launchApproval(requestId, approvalId);
     }
-    static void requestAssistantControl(String requestId, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
+    static Object controlBinding() {
+        PhoneUseService service = instance;
+        return service == null ? null : service.binding;
+    }
+    static void requestAssistantControl(String requestId, Object expectedBinding, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
         PhoneUseService service = instance;
         if (service == null) { finished.accept(false); return; }
         service.main.post(() -> {
-            if (service != instance || assistantResult == null) finished.accept(false);
+            if (service != instance || service.binding != expectedBinding || assistantResult == null) finished.accept(false);
             else assistantResult.requestControl(requestId, claimApproval, finished);
         });
     }
@@ -176,8 +181,9 @@ public final class PhoneUseService extends AccessibilityService {
         if (Looper.myLooper() == Looper.getMainLooper()) cleanup.run(); else service.main.post(cleanup);
     }
     @Override protected void onServiceConnected() {
-        instance = this;
         gate.stop();
+        binding = new Object();
+        instance = this;
         if (Build.VERSION.SDK_INT >= 33) FocusedTextInput.setEnabled(this, false);
         if (assistantResult != null) assistantResult.attachOverlay(this);
         changed();

@@ -10,6 +10,8 @@ Codex operates apps through Android AccessibilityService and uses Android intent
 4. Describe the task, for example: “Open Calculator and calculate 125 × 48. Check the result on screen.” In chat, use the control above the composer to continue a conversation with an older tool catalog. The Android voice assistant automatically starts a continuation with the current tools when you send a voice request from such a conversation. The copy preserves the visible history and includes recent text as context for the first request.
 5. Use **Stop phone control** floating over the screen or the in-app stop button at any time. Drag the floating button if it covers another app's controls. Stopping control does not delete the conversation or its draft. Chat stop, engine shutdown and connection loss also disarm phone control. A process/service restart requires enabling it again.
 
+If Android reconnects Accessibility during a voice task after you granted control, Codex can ask for fresh consent in the same turn. Reconnecting leaves control off and invalidates the previous `androidctl` session. Declining or stopping control ends requests for permission in that turn.
+
 If the assistant finishes while another dictation is active, its reply waits until listening ends before it is read aloud. Sending a new voice request, closing the reply card or locking the phone discards the deferred reading.
 
 After speech ends, a system window can temporarily cover the assistant while Android finishes recognition or the account loads. The spoken request waits for the unlocked assistant card to regain focus. If you leave the assistant or lock the phone while it is still waiting, the request is discarded.

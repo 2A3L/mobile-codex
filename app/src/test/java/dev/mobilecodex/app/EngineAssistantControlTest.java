@@ -1,6 +1,7 @@
 package dev.mobilecodex.app;
 
 import android.app.Application;
+import android.content.Intent;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -54,16 +55,17 @@ public class EngineAssistantControlTest {
         Application app = RuntimeEnvironment.getApplication();
         Shadows.shadowOf(app.getSystemService(PowerManager.class)).setIsInteractive(true);
         service = Robolectric.buildService(PhoneUseService.class).create().get();
-        ReflectionHelpers.setStaticField(PhoneUseService.class, "instance", service);
+        service.onServiceConnected();
         gate = ReflectionHelpers.getField(service, "gate");
         engine = new Engine(app);
         ReflectionHelpers.setField(engine, "account", obj("type", "chatgpt"));
         engine.setTestTransport((method, args) -> switch (method) {
             case "thread/start" -> obj("thread", obj("id", "remote"));
             case "turn/start" -> obj("turn", obj("id", "turn"));
+            case "turn/steer" -> obj();
             default -> throw new AssertionError(method);
         });
-        engine.setTestAssistantControlPrompt((requestId, claim, answer) -> prompts.add(new Prompt(claim, answer)));
+        engine.setTestAssistantControlPrompt((requestId, binding, claim, answer) -> prompts.add(new Prompt(claim, answer)));
         rpc = new RpcClient(new ByteArrayInputStream(new byte[0]), new OutputStream() {
             private final ByteArrayOutputStream line = new ByteArrayOutputStream();
             @Override public void write(int value) {
@@ -102,6 +104,33 @@ public class EngineAssistantControlTest {
         assertTrue(prompts.isEmpty());
     }
 
+    @Test public void aReconnectedServiceCanAskAgainAfterAnApprovedPrompt() throws Exception {
+        startVoiceTurn();
+        status(1);
+        Prompt initial = nextPrompt();
+        assertTrue(initial.claim().getAsBoolean());
+        gate.enable();
+        initial.answer().accept(true);
+        assertTrue(readStatus(1).getBoolean("enabled"));
+
+        service.onUnbind(new Intent());
+        status(2);
+        assertFalse(readStatus(2).getBoolean("connected"));
+        service.onServiceConnected();
+        status(3);
+        Prompt recovery = nextPrompt();
+        assertFalse(gate.enabled());
+        assertTrue(replies.isEmpty());
+        recovery.answer().accept(false);
+        assertFalse(readStatus(3).getBoolean("enabled"));
+
+        service.onUnbind(new Intent());
+        service.onServiceConnected();
+        status(4);
+        assertFalse(readStatus(4).getBoolean("enabled"));
+        assertTrue(prompts.isEmpty());
+    }
+
     @Test public void stoppingInvalidatesAStaleConfirmAndAnswersOnlyOnce() throws Exception {
         startVoiceTurn();
         status(1);
@@ -114,6 +143,43 @@ public class EngineAssistantControlTest {
         stopped.get(5, TimeUnit.SECONDS);
         engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
         assertTrue(replies.isEmpty());
+    }
+
+    @Test public void aPendingPromptCannotApproveAReplacementBinding() throws Exception {
+        startVoiceTurn();
+        status(1);
+        Prompt prompt = nextPrompt();
+        service.onUnbind(new Intent());
+        service.onServiceConnected();
+        assertFalse(prompt.claim().getAsBoolean());
+        prompt.answer().accept(false);
+        assertFalse(readStatus(1).getBoolean("enabled"));
+    }
+
+    @Test public void anExplicitStopRemainsRevokedAcrossReconnectionAndSteering() throws Exception {
+        startVoiceTurn();
+        status(1);
+        Prompt prompt = nextPrompt();
+        assertTrue(prompt.claim().getAsBoolean());
+        gate.enable();
+        prompt.answer().accept(true);
+        assertTrue(readStatus(1).getBoolean("enabled"));
+
+        CompletableFuture<JSONObject> stopped = new CompletableFuture<>();
+        engine.handle("phone.stop", obj(), reply(stopped));
+        stopped.get(5, TimeUnit.SECONDS);
+        service.onUnbind(new Intent());
+        service.onServiceConnected();
+
+        CompletableFuture<JSONObject> steered = new CompletableFuture<>();
+        String thread = ReflectionHelpers.getField(engine, "threadId");
+        engine.sendFromAssistant(obj("requestId", UUID.randomUUID().toString(), "text", "Continue",
+            "expectedThreadId", thread, "expectedTurnId", "turn", "workspaceKey", "", "assistantAccountKey", ""),
+            id -> false, reply(steered));
+        assertTrue(steered.get(5, TimeUnit.SECONDS).getBoolean("ok"));
+        status(2);
+        assertFalse(readStatus(2).getBoolean("enabled"));
+        assertTrue(prompts.isEmpty());
     }
 
     @Test public void ordinaryChatStatusNeverPrompts() throws Exception {
