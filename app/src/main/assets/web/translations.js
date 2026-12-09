@@ -326,6 +326,7 @@ window.MobileCodexEnglish = {
   "음성 초안을 저장하지 못했습니다. 저장 공간을 확인한 뒤 앱을 다시 열어 주세요.": "Could not save the voice draft. Check storage space and reopen the app.",
   "현재 ": "Current ",
   " · 빌드 ": " · build ",
+  "로컬 변경 포함": "Local changes",
   "업데이트 확인을 누르면 공개 릴리스를 조회합니다.": "Check for updates to look up public releases.",
   "공개 릴리스 ": "Public release ",
   "이미지 주소를 읽을 수 없습니다.": "Cannot read the image URL.",

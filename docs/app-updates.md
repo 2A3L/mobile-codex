@@ -70,6 +70,8 @@ References: [GitHub release assets](https://docs.github.com/en/rest/releases/ass
 
 ## Automatic releases (0.1.12+)
 
+The Settings footer shows the installed app's name, version and source commit when available. Local builds with uncommitted Git changes show an additional **Local changes** marker. This helps identify which checkout a build came from when several APKs share a version.
+
 `main` push/manual builds publish a new GitHub Release after UI/Python/Android checks, original-key signing, APK metadata verification, and source collection succeed. The workflow needs `contents: write`. Pull requests do not publish. `tools/publish_release.py` first creates a draft, uploads the APK, SHA-256, update JSON, GPL license, notices, and corresponding developer-tool sources, verifies asset names/sizes, then publishes. Alpha/beta/RC versions are marked as prereleases.
 
 Published assets are immutable in this workflow: an existing version is skipped, not overwritten. Increment **both** `versionName` and `versionCode` in `app/build.gradle` (and matching npm metadata) before the next release. A rerun can finish an incomplete draft only for the same commit. Failed signing/build/upload steps never expose a partially uploaded public release. Public releases support the in-app updater; private-repository releases still require GitHub authentication to download and are not a supported in-app update source.

@@ -23,6 +23,7 @@ final class AppUpdates {
     interface InstallResult { void complete(File apk, Exception error); }
     interface ReleaseSource { JSONArray read(String repository) throws Exception; }
     private final Context context;
+    private final String applicationLabel;
     private final SharedPreferences prefs;
     private final File directory;
     private final Consumer<JSONObject> listener;
@@ -39,6 +40,7 @@ final class AppUpdates {
     }
     AppUpdates(Context context, Consumer<JSONObject> listener, ReleaseSource releases) {
         this.context=context.getApplicationContext();this.listener=listener;prefs=context.getSharedPreferences("app-updates",0);directory=new File(context.getCacheDir(),"app-updates");
+        applicationLabel = context.getApplicationInfo().loadLabel(context.getPackageManager()).toString();
         this.releases=releases!=null?releases:repo->new JSONArray(new String(readSmall("https://api.github.com/repos/"+repo+"/releases?per_page=20"),StandardCharsets.UTF_8));
         File[] partials=directory.listFiles((dir,name)->name.endsWith(".part"));
         if(partials!=null && partials.length>0){for(File partial:partials)partial.delete();message=t("이전 다운로드가 중단됐습니다. 업데이트를 다시 확인해 주세요.");}
@@ -60,7 +62,9 @@ final class AppUpdates {
         String version="";long code=0;try{PackageInfo current=installed();version=current.versionName;code=current.getLongVersionCode();}catch(Exception ignored){}
         boolean available=false;try{available=candidate!=null && UpdateCatalog.compare(candidate.getString("versionName"),version)>0;}catch(Exception ignored){}
         String[] downloads=directory.list((dir,name)->name.endsWith(".apk"));
-        return obj("hasDownload",downloads!=null && downloads.length>0,"revision",revision,"available",available,"status",status,"message",t(message),"busy",busy,"ready",ready,"received",received,"candidate",candidate==null?JSONObject.NULL:parse(candidate.toString()),"repository",repository(),"prereleases",prefs.getBoolean("prereleases",true),"versionName",version,"versionCode",code,"canInstall",context.getPackageManager().canRequestPackageInstalls(),"canCancel",busy && !status.equals("installing"));
+        return obj("hasDownload",downloads!=null && downloads.length>0,"revision",revision,"available",available,"status",status,"message",t(message),"busy",busy,"ready",ready,"received",received,"candidate",candidate==null?JSONObject.NULL:parse(candidate.toString()),"repository",repository(),"prereleases",prefs.getBoolean("prereleases",true),"versionName",version,"versionCode",code,
+            "applicationLabel", applicationLabel, "sourceSha", BuildConfig.SOURCE_SHA, "sourceDirty", BuildConfig.SOURCE_DIRTY,
+            "canInstall",context.getPackageManager().canRequestPackageInstalls(),"canCancel",busy && !status.equals("installing"));
     }
     private synchronized void changed(){revision++;listener.accept(snapshot());}
     private void idle() throws IOException{if(busy)throw new IOException(t("업데이트 작업이 진행 중입니다. 완료하거나 취소한 뒤 다시 시도해 주세요."));}

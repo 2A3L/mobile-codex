@@ -43,6 +43,14 @@ public class AppUpdatesTest {
         updates=new AppUpdates(context,state->{if(!state.optBoolean("busy"))checked.complete(state);},repo->array(release));
         updates.check();return checked.get(5,TimeUnit.SECONDS);
     }
+    @Test public void snapshotIdentifiesTheInstalledApplicationAndSource() throws Exception {
+        JSONObject identity = updates.snapshot();
+        assertEquals(context.getApplicationInfo().loadLabel(context.getPackageManager()).toString(), identity.getString("applicationLabel"));
+        assertEquals(BuildConfig.SOURCE_SHA, identity.getString("sourceSha"));
+        assertEquals(BuildConfig.SOURCE_DIRTY, identity.getBoolean("sourceDirty"));
+        assertEquals("0.1.11-alpha", identity.getString("versionName"));
+        assertEquals(12, identity.getLong("versionCode"));
+    }
     @Test public void recheckingKeepsMatchingDownloadedApkInstallable()throws Exception{
         JSONObject state=recheck(release());
         assertEquals("ready",state.getString("status"));assertTrue(state.getBoolean("ready"));

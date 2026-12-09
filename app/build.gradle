@@ -2,6 +2,23 @@ plugins { id 'com.android.application' }
 
 def suppliedSigningStore = System.getenv('MOBILE_CODEX_KEYSTORE')
 def sideBySide = providers.gradleProperty('mobileCodexSideBySide').map { it.toBoolean() }.getOrElse(false)
+def gitCheckout = rootProject.file('.git').exists()
+def readGit = { String... args ->
+    if (!gitCheckout) return null
+    try {
+        def command = providers.exec {
+            workingDir rootDir
+            commandLine(['git', '--no-optional-locks'] + args.toList())
+            ignoreExitValue = true
+        }
+        return command.result.get().exitValue == 0 ? command.standardOutput.asText.get().trim() : null
+    } catch (Exception unavailable) {
+        return null
+    }
+}
+def revision = (readGit('rev-parse', '--verify', 'HEAD') ?: providers.environmentVariable('GITHUB_SHA').getOrElse('')).toLowerCase(Locale.ROOT)
+def sourceSha = revision ==~ /(?:[0-9a-f]{40}|[0-9a-f]{64})/ ? revision.take(12) : ''
+def sourceDirty = gitCheckout && readGit('status', '--porcelain', '--untracked-files=normal') != ''
 
 android {
     namespace 'dev.mobilecodex.app'
@@ -15,7 +32,8 @@ android {
         targetSdk 35
         versionCode 82
         versionName '0.4.7'
-        buildConfigField 'String', 'SOURCE_SHA', '"' + ((System.getenv('GITHUB_SHA') ?: 'local').take(12)) + '"'
+        buildConfigField 'String', 'SOURCE_SHA', '"' + sourceSha + '"'
+        buildConfigField 'boolean', 'SOURCE_DIRTY', sourceDirty.toString()
         buildConfigField 'String', 'REPORT_RELAY_URL', '"https://mobile-codex-diagnostic-relay.vercel.app"'
         ndk { abiFilters 'arm64-v8a' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'

@@ -707,7 +707,12 @@
     if (!value || (Number.isFinite(value.revision) && value.revision < (updateState.revision || 0))) return;
     updateState = value;
     const busy = !!value.busy || updateRequestPending, release = value.candidate;
-    if (value.versionName) { $('update-current').textContent = t('현재 ') + value.versionName + t(' · 빌드 ') + value.versionCode; $('app-version').textContent = value.versionName; }
+    if (value.applicationLabel) $('app-build-label').textContent = value.applicationLabel;
+    if (value.versionName) {
+      $('update-current').textContent = t('현재 ') + value.versionName + t(' · 빌드 ') + value.versionCode;
+      $('app-version').textContent = [value.versionName, value.sourceSha, value.sourceDirty && t('로컬 변경 포함')]
+        .filter(Boolean).join(' · ');
+    }
     if (!updateSourceDirty) { if (value.repository) $('update-repository').value = value.repository; if (typeof value.prereleases === 'boolean') $('update-prereleases').checked = value.prereleases; }
     $('update-repository').disabled = busy; $('update-prereleases').disabled = busy; $('update-check').disabled = busy;
     $('update-status').textContent = value.message || t('업데이트 확인을 누르면 공개 릴리스를 조회합니다.');

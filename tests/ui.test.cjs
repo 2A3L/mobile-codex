@@ -1462,6 +1462,18 @@ test('updates load local version without automatically checking or downloading',
  w.mobileCodexEvent('updates.changed',{revision:2,status:'idle',repository:'old/repo'});assert.equal(field.value,'other/repo');
  w.document.getElementById('update-check').click();await tick();assert.equal(calls.find(c=>c.action==='updates.configure').args.repository,'other/repo');assert.equal(calls.filter(c=>c.action==='updates.check').length,1);
 });
+test('settings identifies the installed variant and source revision',async()=>{
+ const identity={versionName:'0.4.7',versionCode:82,applicationLabel:'Mobile Codex Assistant',
+  sourceSha:'669656980891',sourceDirty:false,status:'idle',revision:1};
+ const {w,calls}=setup({'updates.state':()=>identity});await tick();
+ const document=w.document;
+ assert.equal(document.getElementById('app-build-label')?.textContent,'Mobile Codex Assistant');
+ assert.equal(document.getElementById('app-version').textContent,'0.4.7 · 669656980891');
+ assert.match(document.getElementById('update-current').textContent,/0\.4\.7.*82/);
+ w.mobileCodexEvent('updates.changed',{...identity,sourceDirty:true,revision:2});
+ assert.match(document.getElementById('app-version').textContent,/669656980891.*(로컬 변경 포함|Local changes)/);
+ assert.equal(calls.filter(c=>['updates.check','updates.download','updates.install'].includes(c.action)).length,0);
+});
 test('update progress cannot regress and installation requires explicit permission and click',async()=>{
  const {w,calls,snapshot}=setup();await tick();const candidate={versionName:'0.1.12-alpha',size:100,notes:'<script>bad</script>'};
  w.mobileCodexEvent('updates.changed',{revision:3,status:'downloading',candidate,busy:true,received:50,canCancel:true});assert.equal(w.document.getElementById('update-progress').value,50);assert.equal(w.document.getElementById('update-cancel').hidden,false);
