@@ -192,7 +192,8 @@ final class AssistantResultPanel implements Engine.Ui {
     }
 
     private void presentReply() {
-        render();
+        if (waiting && hiddenForControl) restoreProgress();
+        else render();
         if (!readReplyWhenAvailable || !canPresent()) return;
         readReplyWhenAvailable = false;
         speech.speak(text);
@@ -220,6 +221,7 @@ final class AssistantResultPanel implements Engine.Ui {
             if (controlDialog == dialog) {
                 controlDialog = null;
                 controlClaim = null;
+                service.scheduleAssistantProgress();
             }
             finished.accept(granted[0]);
         });
@@ -252,8 +254,13 @@ final class AssistantResultPanel implements Engine.Ui {
     private void showProgress(String id, String update) {
         if (!waiting || stopping || !requestId.equals(id) || update.isBlank()) return;
         text = update;
-        if (hiddenForControl && (controlDialog != null || engine.assistantApprovalVisible()
-                || (overlay != null && !overlay.canShowAssistantProgress()))) return;
+        if (hiddenForControl) restoreProgress();
+        else render();
+    }
+
+    void restoreProgress() {
+        if (!waiting || !hiddenForControl || overlay == null || !canPresent() || controlDialog != null
+                || engine.assistantApprovalVisible() || !overlay.canShowAssistantProgress()) return;
         hiddenForControl = false;
         render();
     }

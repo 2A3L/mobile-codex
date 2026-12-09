@@ -3657,7 +3657,10 @@ public final class Engine {
         new Handler(Looper.getMainLooper()).post(() -> {
             AssistantActionActivity activity = request.presenter;
             Runnable closed = () -> {
-                if (assistantApproval == request) assistantApproval = null;
+                if (assistantApproval == request) {
+                    assistantApproval = null;
+                    PhoneUseService.assistantApprovalClosed();
+                }
                 if (!io.isShutdown()) io.execute(continuation);
             };
             if (activity == null) closed.run();

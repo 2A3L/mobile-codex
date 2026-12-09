@@ -5,6 +5,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.view.View;
 import android.view.WindowManager;
@@ -111,6 +112,29 @@ public class AssistantResultPanelTest {
         assertEquals(List.of("Pressed the button."), speech.getSpokenTextList());
     }
 
+    @Test public void returnsAfterTheLastObservationExpiresWithoutNewCommentary() throws Exception {
+        service.onServiceConnected();
+        panel.begin("current");
+        progress("current", "Working in the terminal");
+        panel.hideWhileActing();
+        var looper = Shadows.shadowOf(Looper.getMainLooper());
+        ReflectionHelpers.setStaticField(PhoneUseService.class, "assistantResult", panel);
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        try (PhoneScreen capture = new PhoneScreen(root, 1, 400, 800)) {
+            ReflectionHelpers.setField(service, "screen", capture);
+            ReflectionHelpers.callInstanceMethod(service, "scheduleAssistantProgress");
+            looper.idleFor(capture.validThrough() - SystemClock.uptimeMillis(), TimeUnit.MILLISECONDS);
+            assertNull(ReflectionHelpers.getField(panel, "card"));
+            looper.idleFor(1, TimeUnit.MILLISECONDS);
+            assertEquals("Working in the terminal", visibleText());
+            assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+        } finally {
+            ReflectionHelpers.setField(service, "screen", (PhoneScreen) null);
+            ReflectionHelpers.setStaticField(PhoneUseService.class, "assistantResult", null);
+            root.recycle();
+        }
+    }
+
     @Test public void newListeningHidesPreviousCardAndCanReturnToTheSameContext() {
         panel.begin("current");
         reply("current", "Keep this response");
@@ -118,6 +142,17 @@ public class AssistantResultPanelTest {
         assertNull(ReflectionHelpers.getField(panel, "card"));
         panel.listening(false);
         assertEquals("Keep this response", visibleText());
+    }
+
+    @Test public void finishingAnotherDictationRestoresAnIdleTurn() {
+        panel.begin("current");
+        progress("current", "Previous progress");
+        panel.hideWhileActing();
+        panel.listening(true);
+        panel.restoreProgress();
+        assertNull(ReflectionHelpers.getField(panel, "card"));
+        panel.listening(false);
+        assertEquals("Previous progress", visibleText());
     }
 
     @Test public void readsADeferredReplyOnceAfterBothListeningGatesClear() throws Exception {

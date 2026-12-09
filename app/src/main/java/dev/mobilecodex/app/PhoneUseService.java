@@ -36,6 +36,9 @@ public final class PhoneUseService extends AccessibilityService {
     private volatile Object binding = new Object();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<CompletableFuture<JSONObject>> pending = ConcurrentHashMap.newKeySet();
+    private final Runnable restoreAssistantProgress = () -> {
+        if (instance == this && assistantResult != null) assistantResult.restoreProgress();
+    };
     private long revision;
     private PhoneScreen screen;
     private GestureDescription runningGesture;
@@ -92,7 +95,22 @@ public final class PhoneUseService extends AccessibilityService {
         return service == null ? null : service.binding;
     }
     boolean canShowAssistantProgress() {
-        return screen == null && pending.isEmpty() && runningGesture == null;
+        return (screen == null || SystemClock.uptimeMillis() > screen.validThrough())
+            && pending.isEmpty() && runningGesture == null;
+    }
+    static void assistantApprovalClosed() {
+        PhoneUseService service = instance;
+        if (service != null) service.scheduleAssistantProgress();
+    }
+    void scheduleAssistantProgress() {
+        main.post(() -> {
+            if (instance != this || assistantResult == null) return;
+            main.removeCallbacks(restoreAssistantProgress);
+            // Allow a following screen probe to start without flashing the card over it.
+            long restoreAt = SystemClock.uptimeMillis() + 300;
+            if (screen != null) restoreAt = Math.max(restoreAt, screen.validThrough() + 1);
+            main.postAtTime(restoreAssistantProgress, restoreAt);
+        });
     }
     static void requestAssistantControl(String requestId, Object expectedBinding, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
         PhoneUseService service = instance;
@@ -230,6 +248,7 @@ public final class PhoneUseService extends AccessibilityService {
     @Override public boolean onUnbind(Intent intent) { disconnect(); return super.onUnbind(intent); }
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
+        main.removeCallbacks(restoreAssistantProgress);
         gate.stop(); for (CompletableFuture<JSONObject> future : pending) future.completeExceptionally(new IOException(t("접근성 연결이 끊어졌습니다.")));
         runningGesture = null;
         AudioPlaybackService.stopForControl(this);
@@ -241,7 +260,7 @@ public final class PhoneUseService extends AccessibilityService {
     }
     private void invalidate() {
         revision++;
-        if (screen != null) { screen.close(); screen = null; }
+        if (screen != null) { screen.close(); screen = null; scheduleAssistantProgress(); }
         if (focusedTextInput != null) { focusedTextInput.close(); focusedTextInput = null; }
     }
     private void requireUnlocked() throws IOException {
@@ -365,7 +384,10 @@ public final class PhoneUseService extends AccessibilityService {
     private CompletableFuture<JSONObject> postTool(String tool, JSONObject args, long ticket, long deadline, BooleanSupplier connected) {
         CompletableFuture<JSONObject> future = new CompletableFuture<>();
         pending.add(future);
-        future.whenComplete((value, error) -> pending.remove(future));
+        future.whenComplete((value, error) -> {
+            pending.remove(future);
+            scheduleAssistantProgress();
+        });
         main.post(() -> {
             try {
                 if (future.isDone()) return;
@@ -650,10 +672,12 @@ public final class PhoneUseService extends AccessibilityService {
             @Override public void onCompleted(GestureDescription description) {
                 if (runningGesture == gesture) runningGesture = null;
                 success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
+                scheduleAssistantProgress();
             }
             @Override public void onCancelled(GestureDescription description) {
                 if (runningGesture == gesture) runningGesture = null;
                 success(future, ticket, obj("accepted", false, "action", action, "reason", "Android cancelled gesture; inspect before retrying"));
+                scheduleAssistantProgress();
             }
         }, main);
         invalidate();

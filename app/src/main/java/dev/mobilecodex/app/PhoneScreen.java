@@ -15,6 +15,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Short-lived node references, never persisted. Coordinates and nodes share one observation. */
 final class PhoneScreen implements AutoCloseable {
+    private static final long MAX_AGE_MS = 30_000;
     private record PendingNode(AccessibilityNodeInfo node, String parentId) {}
     private record ObservedNode(JSONObject data, boolean clickable, boolean tapBoundary, String selectionText) {}
     final String id = UUID.randomUUID().toString();
@@ -90,8 +91,9 @@ final class PhoneScreen implements AutoCloseable {
         }
         return data;
     }
+    long validThrough() { return capturedAt + MAX_AGE_MS; }
     void requireFresh(String requested, long currentRevision, int currentWindow, String currentPackage, int currentWidth, int currentHeight) throws IOException {
-        if (!id.equals(requested) || revision != currentRevision || SystemClock.uptimeMillis() - capturedAt > 30000 ||
+        if (!id.equals(requested) || revision != currentRevision || SystemClock.uptimeMillis() > validThrough() ||
             windowId != currentWindow || !packageName.equals(currentPackage) || width != currentWidth || height != currentHeight)
             throw new IOException(t("화면이 바뀌었거나 오래된 좌표입니다. mobile_phone_screen으로 다시 확인해 주세요."));
     }
