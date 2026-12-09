@@ -12,6 +12,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -248,10 +249,20 @@ final class AssistantResultPanel implements Engine.Ui {
         }
     }
 
+    private void showProgress(String id, String update) {
+        if (!waiting || stopping || !requestId.equals(id) || update.isBlank()) return;
+        text = update;
+        if (hiddenForControl && (controlDialog != null || engine.assistantApprovalVisible()
+                || (overlay != null && !overlay.canShowAssistantProgress()))) return;
+        hiddenForControl = false;
+        render();
+    }
+
     @Override public void event(String name, JSONObject data) {
-        if (!name.equals("assistant.reply")) return;
+        if (!name.equals("assistant.progress") && !name.equals("assistant.reply")) return;
         String id = data.optString("requestId"), reply = data.optString("text"), error = data.optString("error");
-        main.post(() -> finish(id, reply, error));
+        if (name.equals("assistant.progress")) main.post(() -> showProgress(id, reply));
+        else main.post(() -> finish(id, reply, error));
     }
 
     @Override public void approval(Engine.Approval approval) { }
@@ -276,7 +287,9 @@ final class AssistantResultPanel implements Engine.Ui {
         if (waiting) title.setText(stopping ? R.string.assistant_stopping : R.string.assistant_processing);
         else title.setText("Codex");
         body.setText(text);
-        scroll.setVisibility(waiting ? View.GONE : View.VISIBLE);
+        body.setMaxLines(waiting ? 3 : Integer.MAX_VALUE);
+        body.setEllipsize(waiting ? TextUtils.TruncateAt.END : null);
+        scroll.setVisibility(text.isBlank() ? View.GONE : View.VISIBLE);
         read.setVisibility(waiting ? View.GONE : View.VISIBLE);
         followUp.setVisibility(waiting || conversation == null ? View.GONE : View.VISIBLE);
         stop.setVisibility(waiting && conversation != null && !stopping ? View.VISIBLE : View.GONE);

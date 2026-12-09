@@ -18,6 +18,8 @@ After speech ends, a system window can temporarily cover the assistant while And
 
 Once the assistant starts the voice task, **Stop task** on its card requests interruption. This button also works on the local voice card when Accessibility is unavailable. The floating **Stop phone control** button turns off device control and interrupts the voice task when it belongs to the selected Codex conversation. The card reports the result when the turn ends. An action already dispatched may finish.
 
+The voice card shows short progress updates from Codex while the task runs whenever Android can display the card without covering a screen observation or action. The assistant reads the final reply aloud.
+
 ## Tools
 
 | Tool | Result |

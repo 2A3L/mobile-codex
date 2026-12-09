@@ -38,6 +38,7 @@ public final class PhoneUseService extends AccessibilityService {
     private final Set<CompletableFuture<JSONObject>> pending = ConcurrentHashMap.newKeySet();
     private long revision;
     private PhoneScreen screen;
+    private GestureDescription runningGesture;
     private FocusedTextInput focusedTextInput;
     private Button stopButton;
     private FloatingChat floatingChat;
@@ -89,6 +90,9 @@ public final class PhoneUseService extends AccessibilityService {
     static Object controlBinding() {
         PhoneUseService service = instance;
         return service == null ? null : service.binding;
+    }
+    boolean canShowAssistantProgress() {
+        return screen == null && pending.isEmpty() && runningGesture == null;
     }
     static void requestAssistantControl(String requestId, Object expectedBinding, BooleanSupplier claimApproval, Consumer<Boolean> finished) {
         PhoneUseService service = instance;
@@ -227,6 +231,7 @@ public final class PhoneUseService extends AccessibilityService {
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
         gate.stop(); for (CompletableFuture<JSONObject> future : pending) future.completeExceptionally(new IOException(t("접근성 연결이 끊어졌습니다.")));
+        runningGesture = null;
         AudioPlaybackService.stopForControl(this);
         if (assistantResult != null) assistantResult.detachOverlay(this);
         invalidate(); removeStopButton(); if (floatingChat != null) { floatingChat.close(); floatingChat = null; } if (instance == this) instance = null; changed();
@@ -642,10 +647,18 @@ public final class PhoneUseService extends AccessibilityService {
         GestureDescription gesture = new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
         permission.check();
         boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription description) { success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen")); }
-            @Override public void onCancelled(GestureDescription description) { success(future, ticket, obj("accepted", false, "action", action, "reason", "Android cancelled gesture; inspect before retrying")); }
+            @Override public void onCompleted(GestureDescription description) {
+                if (runningGesture == gesture) runningGesture = null;
+                success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
+            }
+            @Override public void onCancelled(GestureDescription description) {
+                if (runningGesture == gesture) runningGesture = null;
+                success(future, ticket, obj("accepted", false, "action", action, "reason", "Android cancelled gesture; inspect before retrying"));
+            }
         }, main);
-        invalidate(); if (!dispatched) success(future, ticket, obj("accepted", false, "action", action));
+        invalidate();
+        if (dispatched) runningGesture = gesture;
+        else success(future, ticket, obj("accepted", false, "action", action));
     }
 
     private void actOnFocusedEditor(String action, JSONObject args, AccessibilityNodeInfo root, long ticket,

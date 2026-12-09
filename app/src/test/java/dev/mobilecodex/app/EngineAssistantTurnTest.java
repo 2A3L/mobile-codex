@@ -40,6 +40,7 @@ public class EngineAssistantTurnTest {
         Files.write(activeAccount, "test-account".getBytes(StandardCharsets.UTF_8));
         ReflectionHelpers.setField(engine, "account", obj("type", "chatgpt"));
         List<JSONObject> replies = new ArrayList<>();
+        List<JSONObject> progress = new ArrayList<>();
         List<JSONObject> turns = new ArrayList<>();
         List<String> started = new ArrayList<>();
         engine.setTestTransport((method, args) -> switch (method) {
@@ -60,6 +61,7 @@ public class EngineAssistantTurnTest {
         Engine.Ui observer = new Engine.Ui() {
             @Override public void event(String name, JSONObject data) {
                 if (name.equals("assistant.reply")) replies.add(data);
+                if (name.equals("assistant.progress")) progress.add(data);
             }
             @Override public void approval(Engine.Approval approval) {}
         };
@@ -76,10 +78,18 @@ public class EngineAssistantTurnTest {
             assertEquals("Display hello", voiceInput.getJSONObject(voiceInput.length() - 1).getString("text"));
 
             notification(engine, "item/completed", message("thread-1", "turn-1", "comment", "commentary", "Starting"));
+            notification(engine, "item/completed", message("thread-1", "turn-other", "old-comment", "commentary", "Old update"));
+            notification(engine, "item/agentMessage/delta", obj("threadId", "thread-1", "turnId", "turn-1",
+                "itemId", "incomplete", "delta", "Incomplete text"));
             notification(engine, "item/completed", message("thread-1", "turn-other", "wrong", "final_answer", "Wrong turn"));
             notification(engine, "turn/completed", complete("another-thread", "turn-1"));
+            assertEquals(1, progress.size());
+            assertEquals(request, progress.get(0).getString("requestId"));
+            assertEquals("Starting", progress.get(0).getString("text"));
             assertTrue(replies.isEmpty());
             notification(engine, "item/completed", message("thread-1", "turn-1", "answer", "final_answer", "hello"));
+            notification(engine, "item/completed", message("thread-1", "turn-1", "late", "commentary", "Late update"));
+            assertEquals(1, progress.size());
             notification(engine, "turn/completed", complete("thread-1", "turn-1"));
             notification(engine, "turn/completed", complete("thread-1", "turn-1"));
             assertEquals(1, replies.size());

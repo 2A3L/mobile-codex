@@ -266,11 +266,22 @@ public final class AssistantEntryActivity extends Activity implements Engine.Ui 
     }
 
     @Override public void event(String name, JSONObject data) {
-        if (!name.equals("assistant.reply")) return;
+        if (!name.equals("assistant.progress") && !name.equals("assistant.reply")) return;
         String requestId = data.optString("requestId");
-        String error = data.optString("error");
-        String reply = error.isBlank() ? data.optString("text") : error;
-        runOnUiThread(() -> showLocalReply(requestId, reply));
+        if (name.equals("assistant.progress")) {
+            String update = data.optString("text");
+            runOnUiThread(() -> {
+                if (requestId.isEmpty() || !requestId.equals(localReplyRequest) || isFinishing() || isDestroyed()
+                        || !unlocked() || !stop.isEnabled() || update.isBlank()) return;
+                words.setMaxLines(3);
+                words.setText(update);
+                words.setVisibility(View.VISIBLE);
+            });
+        } else {
+            String error = data.optString("error");
+            String reply = error.isBlank() ? data.optString("text") : error;
+            runOnUiThread(() -> showLocalReply(requestId, reply));
+        }
     }
 
     @Override public void approval(Engine.Approval approval) { }

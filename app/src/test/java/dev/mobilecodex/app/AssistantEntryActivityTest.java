@@ -220,6 +220,15 @@ public class AssistantEntryActivityTest {
             emitAssistantReply(engine, "another-request", "wrong answer");
             assertEquals(pendingText, words.getText().toString());
 
+            engine.io.submit(() -> ReflectionHelpers.callInstanceMethod(engine, "onNotification", from(String.class, "item/completed"),
+                from(JSONObject.class, obj("threadId", "assistant-thread", "turnId", "assistant-turn",
+                    "item", obj("id", "preparing", "type", "agentMessage", "phase", "commentary", "text", "Preparando la respuesta")))))
+                .get(5, TimeUnit.SECONDS);
+            drain(engine);
+            assertEquals("Preparando la respuesta", words.getText().toString());
+            assertEquals(View.VISIBLE, words.getVisibility());
+            assertFalse(ReflectionHelpers.<Boolean>getField(activity.get(), "readReplyOnFocus"));
+
             activity.windowFocusChanged(false);
             completeVoiceTurn(engine, "Mandarina\nSegunda línea");
             assertEquals("Mandarina\nSegunda línea", words.getText().toString());

@@ -152,11 +152,14 @@ public final class Engine {
             this.permissions = permissions;
         }
         boolean matches(String remote, String turn) { return remoteThread.equals(remote) && turnId.equals(turn); }
-        void receive(JSONObject item) {
+        String receive(JSONObject item) {
             String phase = item.isNull("phase") ? "" : item.optString("phase");
+            String text = item.optString("text");
+            if (phase.equals("commentary")) return finalAnswer || stopping ? "" : text;
             if (phase.equals("final_answer") || phase.equals("finalAnswer")) finalAnswer = true;
-            else if (finalAnswer || !phase.isBlank()) return;
-            response = item.optString("text");
+            else if (finalAnswer || !phase.isBlank()) return "";
+            response = text;
+            return "";
         }
     }
     private record AssistantServerRequest(RpcClient connection, Object id, AssistantTurn turn,
@@ -2989,17 +2992,21 @@ public final class Engine {
                         &&!Set.of("agentMessage","reasoning","plan","userMessage").contains(item.optString("type")))
                     quotaRun.codexSideEffectsPossible=true;
                 boolean imageHandled = false, messageHandled = false;
+                JSONObject progress = null;
                 JSONObject previous = active;
                 try {
                     active = target;
                     if (item != null) imageHandled = withWorkspace(target.optString("workspaceKey"), () -> recordImages(item, completed, p.optString("turnId", turnId)));
                     if (!imageHandled && completed && item != null && "agentMessage".equals(item.optString("type"))) {
                         message(item.getString("id")).put("text", item.optString("text"));
-                        if (assistantTurn != null && assistantTurn.matches(remoteEventThreadId, p.optString("turnId")))
-                            assistantTurn.receive(item);
+                        if (assistantTurn != null && assistantTurn.matches(remoteEventThreadId, p.optString("turnId"))) {
+                            String update = assistantTurn.receive(item);
+                            if (!update.isBlank()) progress = obj("requestId", assistantTurn.requestId, "text", update);
+                        }
                         messageHandled = true;
                     }
                 } finally { active = previous; }
+                if (progress != null) event("assistant.progress", progress);
                 if (imageHandled || messageHandled) { persist(); publish(); }
                 else if (currentThread) event("agent.event", obj("threadId", eventThreadId, "method", method, "params", p));
             } else if (method.equals("turn/diff/updated") && target != null) {

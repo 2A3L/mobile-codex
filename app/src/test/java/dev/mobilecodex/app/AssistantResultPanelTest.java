@@ -8,6 +8,7 @@ import android.os.PowerManager;
 import android.speech.tts.TextToSpeech;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 import org.json.JSONObject;
 import org.junit.After;
@@ -24,6 +25,8 @@ import org.robolectric.shadows.ShadowTextToSpeech;
 import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static dev.mobilecodex.app.core.Json.obj;
@@ -73,6 +76,39 @@ public class AssistantResultPanelTest {
         panel.lock();
         reply("current", "Late result");
         assertNull(ReflectionHelpers.getField(panel, "card"));
+    }
+
+    @Test public void progressOnlyReturnsWhenAutomationIsClearAndDoesNotReplaceTheFinalReply() throws Exception {
+        panel.begin("current");
+        progress("previous", "Old update");
+        assertEquals("", visibleText());
+        panel.hideWhileActing();
+        var pending = ReflectionHelpers.<Set<CompletableFuture<JSONObject>>>getField(service, "pending");
+        var operation = new CompletableFuture<JSONObject>();
+        pending.add(operation);
+        progress("current", "Reading the screen");
+        assertNull(ReflectionHelpers.getField(panel, "card"));
+        pending.remove(operation);
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        try (PhoneScreen capture = new PhoneScreen(root, 1, 400, 800)) {
+            ReflectionHelpers.setField(service, "screen", capture);
+            progress("current", "The screen is ready");
+            assertNull(ReflectionHelpers.getField(panel, "card"));
+        } finally {
+            ReflectionHelpers.setField(service, "screen", (PhoneScreen) null);
+            root.recycle();
+        }
+        progress("current", "Found the button");
+        assertEquals("Found the button", visibleText());
+        View scroll = ReflectionHelpers.getField(panel, "scroll");
+        assertEquals(View.VISIBLE, scroll.getVisibility());
+        assertNull(ShadowTextToSpeech.getLastTextToSpeechInstance());
+
+        reply("current", "Pressed the button.");
+        progress("current", "Late update");
+        assertEquals("Pressed the button.", visibleText());
+        var speech = initializeSpeech(ShadowTextToSpeech.getLastTextToSpeechInstance());
+        assertEquals(List.of("Pressed the button."), speech.getSpokenTextList());
     }
 
     @Test public void newListeningHidesPreviousCardAndCanReturnToTheSameContext() {
@@ -269,6 +305,11 @@ public class AssistantResultPanelTest {
 
     private void reply(String requestId, String text) {
         panel.event("assistant.reply", obj("requestId", requestId, "text", text));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private void progress(String requestId, String text) {
+        panel.event("assistant.progress", obj("requestId", requestId, "text", text));
         Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
