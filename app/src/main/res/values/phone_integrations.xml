@@ -1,6 +1,9 @@
 <resources>
     <string name="phone_url_invalid">Provide an absolute HTTP or HTTPS link without embedded credentials.</string>
     <string name="phone_url_unavailable">Android could not open the web link.</string>
+    <string name="phone_file_invalid">Specify a readable file relative to the active workspace.</string>
+    <string name="phone_file_unsupported">This file type cannot be opened for viewing.</string>
+    <string name="phone_file_unavailable">Android could not open the workspace file.</string>
     <string name="phone_audio_playback_title">Mobile Codex audio</string>
     <string name="phone_audio_playback_stop">Stop audio</string>
     <string name="phone_audio_playback_error">Android could not play this audio file.</string>

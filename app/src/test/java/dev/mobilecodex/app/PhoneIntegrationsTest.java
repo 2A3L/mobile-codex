@@ -238,6 +238,33 @@ public class PhoneIntegrationsTest {
         }
     }
 
+    @Test public void fileViewerReceivesOnlyAReadGrantForTheSelectedDocument() throws Exception {
+        ActivityRecorder context = new ActivityRecorder();
+        Uri own = Uri.parse("content://" + WorkspaceFileProvider.authority(context) + "/workspace/report.txt");
+        PhoneIntegrations.openWorkspaceFile(context, own, "text/plain", () -> {});
+        Intent intent = context.started;
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+        assertEquals(own, intent.getData());
+        assertEquals("text/plain", intent.getType());
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.getFlags());
+        assertNull(intent.getComponent());
+        assertNull(intent.getPackage());
+        assertNull(intent.getClipData());
+
+        context.started = null;
+        assertThrows(IOException.class, () -> PhoneIntegrations.openWorkspaceFile(context, own,
+            "application/vnd.android.package-archive", () -> fail("An installer must not reach the launch gate")));
+        Uri saf = Uri.parse("content://test.documents/tree/parent/document/report");
+        assertThrows(IOException.class, () -> PhoneIntegrations.openWorkspaceFile(context, saf, "application/pdf", () -> {}));
+        context.granted = saf;
+        assertThrows(IOException.class, () -> PhoneIntegrations.openWorkspaceFile(context, saf, "application/pdf",
+            () -> { throw new IOException("Turn ended before launch"); }));
+        assertNull(context.started);
+        PhoneIntegrations.openWorkspaceFile(context, saf, "application/pdf", () -> {});
+        assertEquals(saf, context.started.getData());
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION, context.started.getFlags());
+    }
+
     private static MediaController controller(Context context, MediaSession session, int state, String title) {
         MediaController controller = new MediaController(context, session.getSessionToken());
         var shadow = Shadows.shadowOf(controller);

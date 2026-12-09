@@ -9,6 +9,7 @@ import android.content.*;
 import android.content.pm.ResolveInfo;
 import android.graphics.*;
 import android.hardware.HardwareBuffer;
+import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
 import android.util.Base64;
@@ -516,6 +517,12 @@ public final class PhoneUseService extends AccessibilityService {
             if (args.length() != 2 || !(args.opt("url") instanceof String url))
                 throw new IOException(getString(R.string.phone_url_invalid));
             PhoneIntegrations.openUrl(this, url, permission);
+            invalidate();
+            success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
+            return;
+        }
+        if (action.equals("open_file")) {
+            PhoneIntegrations.openWorkspaceFile(this, Uri.parse(args.getString("contentUri")), args.optString("mime"), permission);
             invalidate();
             success(future, ticket, obj("accepted", true, "action", action, "verify", "mobile_phone_screen"));
             return;

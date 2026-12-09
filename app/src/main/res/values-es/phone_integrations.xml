@@ -1,6 +1,9 @@
 <resources>
     <string name="phone_url_invalid">Usa un enlace HTTP o HTTPS absoluto y sin credenciales incrustadas.</string>
     <string name="phone_url_unavailable">Android no pudo abrir el enlace web.</string>
+    <string name="phone_file_invalid">Indica la ruta relativa de un archivo legible en el espacio de trabajo activo.</string>
+    <string name="phone_file_unsupported">Este tipo de archivo no se puede abrir para ver su contenido.</string>
+    <string name="phone_file_unavailable">Android no pudo abrir el archivo del espacio de trabajo.</string>
     <string name="phone_audio_playback_title">Audio de Mobile Codex</string>
     <string name="phone_audio_playback_stop">Detener audio</string>
     <string name="phone_audio_playback_error">Android no pudo reproducir este archivo de audio.</string>

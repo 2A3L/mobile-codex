@@ -53,6 +53,29 @@ public class DocumentStoreGeneralSafetyTest {
         assertTrue(fixture.isDirectory());
     }
 
+    @Test public void viewerResolvesOnlyOneRegularWorkspaceFile() throws Exception {
+        var bytes = "Exact workspace bytes".getBytes(StandardCharsets.UTF_8);
+        File file = new File(fixture, "result.txt");
+        Files.write(file.toPath(), bytes);
+        outside = new File(context.getCacheDir(), "viewer-outside.txt");
+        Files.write(outside.toPath(), new byte[]{42});
+        Files.createSymbolicLink(new File(fixture, "escape.txt").toPath(), outside.toPath());
+
+        DocumentStore store = store();
+        var uri = store.viewerUri(path("result.txt"));
+        assertEquals("content", uri.getScheme());
+        assertEquals(WorkspaceFileProvider.authority(context), uri.getAuthority());
+        try (var stream = context.getContentResolver().openInputStream(uri)) {
+            assertNotNull(stream);
+            assertArrayEquals(bytes, stream.readAllBytes());
+        }
+        assertThrows(IOException.class, () -> store.viewerUri(""));
+        assertThrows(IOException.class, () -> store.viewerUri(ROOT));
+        assertThrows(IOException.class, () -> store.viewerUri(file.getAbsolutePath()));
+        assertThrows(IOException.class, () -> store.viewerUri(path("escape.txt")));
+        assertThrows(IllegalArgumentException.class, () -> store.viewerUri("../viewer-outside.txt"));
+    }
+
     @Test public void symlinkReadWriteAndRecursiveDeleteFailBeforeAnyLocalDeletion() throws Exception {
         outside = new File(context.getCacheDir(), "general-safety-outside.txt");
         Files.write(outside.toPath(), "outside".getBytes(StandardCharsets.UTF_8));

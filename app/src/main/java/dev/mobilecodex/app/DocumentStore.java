@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.os.Environment;
+import androidx.core.content.FileProvider;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
@@ -21,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.*;
+import dev.mobilecodex.app.core.LocalFileLink;
 import dev.mobilecodex.app.core.ProjectRegistry;
 import dev.mobilecodex.app.core.WorkspacePath;
 import static dev.mobilecodex.app.core.Json.*;
@@ -512,6 +514,23 @@ public final class DocumentStore {
         if (generalSelected()) throw new IOException("Select the Android folder containing the audio file first.");
         Node file = resolve(path);
         if (file.directory()) throw new IOException("Select an audio file, not a folder.");
+        return file.uri;
+    }
+
+    synchronized Uri viewerUri(String path) throws IOException {
+        requireWorkspaceAvailable();
+        if (path.isBlank() || path.startsWith("/")) throw new IOException(context.getString(R.string.phone_file_invalid));
+        path = LocalFileLink.relative(path, directDirectory());
+        if (generalSelected()) {
+            File file = local(path);
+            if (!file.isFile() || !file.canRead()) throw new IOException(context.getString(R.string.phone_file_invalid));
+            try { return FileProvider.getUriForFile(context, WorkspaceFileProvider.authority(context), file); }
+            catch (IllegalArgumentException invalid) { throw new IOException(context.getString(R.string.phone_file_invalid)); }
+        }
+        Node file = resolve(path);
+        if (file.directory()) throw new IOException(context.getString(R.string.phone_file_invalid));
+        if ((file.flags & Document.FLAG_VIRTUAL_DOCUMENT) != 0)
+            throw new IOException(context.getString(R.string.phone_file_unsupported));
         return file.uri;
     }
     public synchronized Mutation prepare(String operation, JSONObject args) throws Exception {

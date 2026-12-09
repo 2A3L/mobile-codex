@@ -3377,8 +3377,16 @@ public final class Engine {
             String path = args.getString("path");
             args = obj("contentUri", documents.audioUri(path).toString(), "title", WorkspacePath.name(path));
         }
+        args = preparePhoneArguments(tool, args);
         if (command == null) return PhoneUseService.execute(context, tool, args);
         return issuedConsent.execute(tool, args, SystemClock.elapsedRealtime() + 12_000, () -> phoneTurnOpen(command));
+    }
+    private JSONObject preparePhoneArguments(String tool, JSONObject args) throws Exception {
+        if (!tool.equals("mobile_phone_action") || !args.optString("action").equals("open_file")) return args;
+        if (args.length() != 2 || !(args.opt("path") instanceof String path))
+            throw new IOException(context.getString(R.string.phone_file_invalid));
+        Uri file = documents.viewerUri(path);
+        return obj("action", "open_file", "contentUri", file.toString(), "mime", context.getContentResolver().getType(file));
     }
     private JSONObject phoneStatus() throws Exception {
         return PhoneUseService.status(context).put("externalIntegrations", ExternalPhoneActions.status(context));
@@ -3452,7 +3460,8 @@ public final class Engine {
         catch (IllegalStateException stopped) { throw new IOException("Android phone control was stopped. Call mobile_phone_status again."); }
         if (tool.equals("mobile_phone_status")) return ToolCatalog.result(true, phoneStatus().toString());
         PhoneTurn command = new PhoneTurn(lease.connection(), lease.remote(), lease.turn());
-        return lease.consent().execute(tool, arguments, Math.min(deadline, lease.expires()), () -> phoneTurnOpen(command));
+        return lease.consent().execute(tool, preparePhoneArguments(tool, arguments), Math.min(deadline, lease.expires()),
+            () -> phoneTurnOpen(command));
     }
     private boolean inAssistantControlScope(RpcClient connection, AssistantTurn turn) {
         return inAssistantTurnScope(connection, turn) && !permissionMode.equals("read-only");

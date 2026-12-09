@@ -20,11 +20,20 @@ import android.util.Patterns;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import static dev.mobilecodex.app.core.Json.obj;
 
 final class PhoneIntegrations {
+    private static final Set<String> DOCUMENT_MIME_TYPES = Set.of("application/pdf", "application/json", "application/xml",
+        "application/rtf", "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
+        "application/vnd.oasis.opendocument.presentation");
+
     private PhoneIntegrations() {}
 
     static Boolean deviceMediaActive(Context context) {
@@ -156,6 +165,21 @@ final class PhoneIntegrations {
             .addCategory(Intent.CATEGORY_BROWSABLE);
         permission.check();
         launch(context, intent, R.string.phone_url_unavailable);
+    }
+
+    static void openWorkspaceFile(Context context, Uri file, String mime,
+                                  PhoneUseService.ActionPermission permission) throws IOException {
+        String authority = file.getAuthority();
+        if (!ContentResolver.SCHEME_CONTENT.equals(file.getScheme()) || authority == null ||
+                (!authority.equals(WorkspaceFileProvider.authority(context)) &&
+                    context.checkUriPermission(file, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        != PackageManager.PERMISSION_GRANTED))
+            throw new IOException(context.getString(R.string.phone_file_invalid));
+        if (!(DOCUMENT_MIME_TYPES.contains(mime) || mime.matches("(text|image|audio|video)/[a-z0-9][a-z0-9.+_-]*")))
+            throw new IOException(context.getString(R.string.phone_file_unsupported));
+        Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(file, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        permission.check();
+        launch(context, intent, R.string.phone_file_unavailable);
     }
 
     private static ComponentName listener(Context context) {
