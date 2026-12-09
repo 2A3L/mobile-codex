@@ -29,8 +29,10 @@
     <string name="phone_focused_input_invalid">Provide text without control characters or a node ID. Line breaks require a multiline editor.</string>
     <string name="phone_focused_editor_action_invalid">Provide the action shown for the focused editor, without text or a node ID.</string>
     <string name="now_playing_service_label">Mobile Codex playing media</string>
-    <string name="now_playing_permission_required">Enable Mobile Codex playing media in Android notification access settings to identify what is playing.</string>
+    <string name="now_playing_permission_required">Enable Mobile Codex playing media in Android notification access settings for media playback status and controls.</string>
     <string name="phone_media_unavailable">Android media sessions are unavailable.</string>
+    <string name="phone_media_sessions_ambiguous">The app has more than one active media session. Use its visible controls.</string>
+    <string name="phone_media_control_unavailable">The app has no active media session that supports this control.</string>
     <string name="phone_email_invalid_recipient">Provide one valid email address.</string>
     <string name="phone_email_invalid_content">The email subject or body is missing or too long.</string>
     <string name="phone_email_unavailable">Android could not open an email composer.</string>

@@ -21,8 +21,12 @@ import android.util.Patterns;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import static dev.mobilecodex.app.core.Json.obj;
 
@@ -34,6 +38,27 @@ final class PhoneIntegrations {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
         "application/vnd.oasis.opendocument.presentation");
+
+    private enum MediaCommand {
+        PLAY("play", PlaybackState.ACTION_PLAY, MediaController.TransportControls::play),
+        PAUSE("pause", PlaybackState.ACTION_PAUSE, MediaController.TransportControls::pause),
+        NEXT("next", PlaybackState.ACTION_SKIP_TO_NEXT, MediaController.TransportControls::skipToNext),
+        PREVIOUS("previous", PlaybackState.ACTION_SKIP_TO_PREVIOUS, MediaController.TransportControls::skipToPrevious);
+
+        final String name;
+        final long flag;
+        final Consumer<MediaController.TransportControls> dispatch;
+
+        MediaCommand(String name, long flag, Consumer<MediaController.TransportControls> dispatch) {
+            this.name = name;
+            this.flag = flag;
+            this.dispatch = dispatch;
+        }
+
+        boolean available(PlaybackState state) {
+            return state != null && (state.getActions() & flag) != 0;
+        }
+    }
 
     private PhoneIntegrations() {}
 
@@ -57,39 +82,90 @@ final class PhoneIntegrations {
         return new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
     }
 
-    static JSONObject nowPlaying(Context context, String targetPackage) throws IOException {
+    private static void requireMediaAccess(Context context) throws IOException {
         if (!nowPlayingAccessGranted(context))
             throw new IOException(context.getString(R.string.now_playing_permission_required));
+    }
+
+    private static List<MediaController> mediaSessions(Context context) throws IOException {
+        requireMediaAccess(context);
         MediaSessionManager manager = context.getSystemService(MediaSessionManager.class);
         if (manager == null) throw new IOException(context.getString(R.string.phone_media_unavailable));
+        try { return manager.getActiveSessions(listener(context)); }
+        catch (SecurityException denied) { throw new IOException(context.getString(R.string.now_playing_permission_required), denied); }
+    }
+
+    static JSONObject nowPlaying(Context context, String targetPackage, boolean includeState) throws IOException, JSONException {
         boolean filtered = targetPackage != null;
         if (filtered && targetPackage.isBlank())
             throw new IOException(context.getString(R.string.phone_external_invalid_request));
         boolean foundSession = false;
-        JSONArray playing = new JSONArray();
+        JSONArray sessions = new JSONArray();
         try {
-            for (MediaController controller : manager.getActiveSessions(listener(context))) {
+            for (MediaController controller : mediaSessions(context)) {
                 String packageName = controller.getPackageName();
                 if (filtered && !targetPackage.equals(packageName)) continue;
                 foundSession = true;
                 PlaybackState state = controller.getPlaybackState();
-                if (state == null || state.getState() != PlaybackState.STATE_PLAYING) continue;
+                boolean playing = state != null && state.getState() == PlaybackState.STATE_PLAYING;
+                if (!includeState && !playing) continue;
                 MediaMetadata metadata = controller.getMetadata();
                 String title = metadataText(metadata, MediaMetadata.METADATA_KEY_TITLE);
                 if (title.isBlank()) title = metadataText(metadata, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
                 String artist = metadataText(metadata, MediaMetadata.METADATA_KEY_ARTIST);
                 if (artist.isBlank()) artist = metadataText(metadata, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
-                playing.put(obj("status", title.isBlank() ? "metadata_unavailable" : "playing",
+                JSONObject entry = obj("status", !playing ? "not_playing" : title.isBlank() ? "metadata_unavailable" : "playing",
                     "source", "media_session", "package", packageName,
-                    "title", title, "artist", artist, "reportedPositionMs", state.getPosition() < 0 ? JSONObject.NULL : state.getPosition()));
+                    "title", title, "artist", artist,
+                    "reportedPositionMs", state == null || state.getPosition() < 0 ? JSONObject.NULL : state.getPosition());
+                if (includeState) {
+                    JSONArray controls = new JSONArray();
+                    for (MediaCommand command : MediaCommand.values()) if (command.available(state)) controls.put(command.name);
+                    entry.put("playbackState", playbackStateName(state));
+                    entry.put("controls", controls);
+                }
+                sessions.put(entry);
             }
-            if (playing.length() == 1) return playing.optJSONObject(0);
-            if (playing.length() > 1) return obj("status", "multiple_playing", "sessions", playing);
+            if (sessions.length() == 1) return sessions.optJSONObject(0);
+            if (sessions.length() > 1) return obj("status", includeState ? "multiple_sessions" : "multiple_playing", "sessions", sessions);
             return filtered ? obj("status", foundSession ? "not_playing" : "session_unavailable", "package", targetPackage)
                 : obj("status", "not_playing");
         } catch (SecurityException denied) {
             throw new IOException(context.getString(R.string.now_playing_permission_required), denied);
         }
+    }
+
+    private static String playbackStateName(PlaybackState state) {
+        if (state == null) return "unknown";
+        return switch (state.getState()) {
+            case PlaybackState.STATE_PLAYING -> "playing";
+            case PlaybackState.STATE_PAUSED -> "paused";
+            case PlaybackState.STATE_STOPPED -> "stopped";
+            case PlaybackState.STATE_NONE -> "none";
+            case PlaybackState.STATE_BUFFERING -> "buffering";
+            case PlaybackState.STATE_CONNECTING -> "connecting";
+            case PlaybackState.STATE_ERROR -> "error";
+            default -> "other";
+        };
+    }
+
+    static void controlMedia(Context context, String packageName, String operation,
+                             PhoneUseService.ActionPermission permission) throws IOException {
+        if (packageName.isBlank()) throw new IOException(context.getString(R.string.phone_external_invalid_request));
+        MediaCommand command = Arrays.stream(MediaCommand.values()).filter(candidate -> candidate.name.equals(operation)).findFirst()
+            .orElseThrow(() -> new IOException(context.getString(R.string.phone_external_invalid_request)));
+        MediaController target = null;
+        for (MediaController session : mediaSessions(context)) {
+            if (!packageName.equals(session.getPackageName())) continue;
+            if (target != null) throw new IOException(context.getString(R.string.phone_media_sessions_ambiguous));
+            target = session;
+        }
+        if (target == null || !command.available(target.getPlaybackState()))
+            throw new IOException(context.getString(R.string.phone_media_control_unavailable));
+        MediaController.TransportControls controls = target.getTransportControls();
+        requireMediaAccess(context);
+        permission.check();
+        command.dispatch.accept(controls);
     }
 
     static JSONObject composeEmail(Context context, String recipient, String subject, String body,

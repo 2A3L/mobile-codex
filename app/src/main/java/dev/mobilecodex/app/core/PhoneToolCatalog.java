@@ -7,7 +7,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 public final class PhoneToolCatalog {
     private PhoneToolCatalog() {}
-    public static final int VERSION = 11;
+    public static final int VERSION = 12;
     public static final String WAIT_SCREEN = "mobile_phone_wait_screen";
     public static final Set<String> READ = Set.of("mobile_phone_status", "mobile_phone_apps", "mobile_phone_screen", "mobile_phone_now_playing", WAIT_SCREEN);
     public static final Set<String> ACTIONS = Set.of("mobile_phone_action", "mobile_phone_compose_email", "mobile_phone_play_audio", "mobile_phone_open_music");
@@ -17,8 +17,9 @@ public final class PhoneToolCatalog {
         tools.put(tool("mobile_phone_send_email", "Send one plain-text email from the SMTP account configured by the user. The user sees a native confirmation with the full message before sending. An accepted message was queued by SMTP. If the result is indeterminate, never retry automatically.", obj(
             "recipient", str("One exact recipient email address"), "subject", str("Email subject"), "body", str("Plain-text email body")), "recipient", "subject", "body"));
         tools.put(tool("mobile_phone_recognize_music", "Identify audible music from a short microphone sample using the user's configured AudD service. Android shows a native confirmation before capture and upload. Check mobile_phone_now_playing first for music playing on this phone.", obj()));
-        tools.put(tool("mobile_phone_now_playing", "Read what Android media sessions report as playing. To check a specific app, pass its exact package. Without a package, multiple_playing lists all candidates. metadata_unavailable means a session reports playing without a title. session_unavailable means Android exposed no session for the requested app. Requires media notification access.",
-            obj("package", str("Optional exact app package from mobile_phone_apps or mobile_phone_screen"))));
+        tools.put(tool("mobile_phone_now_playing", "Read what Android media sessions report as playing. To check a specific app, pass its exact package. Without a package, multiple_playing lists all playing candidates. With includeState, also report active sessions that are paused or stopped, playbackState and supported controls. Requires media notification access.",
+            obj("package", str("Optional exact app package from mobile_phone_apps or mobile_phone_screen"),
+                "includeState", obj("type", "boolean", "description", "Include all matching active media sessions and their published state and controls; default false"))));
         tools.put(tool("mobile_phone_compose_email", "Open a prefilled draft in an installed email app on Android. This creates the draft; verify it on screen before making any claim about sending.",
             obj("recipient", str("Recipient email address"), "subject", str("Email subject"), "body", str("Plain-text email body")), "recipient", "subject", "body"));
         tools.put(tool("mobile_phone_play_audio", "Play an audio file from the Android folder the user selected. Use its relative path returned by mobile_list. The device player returns playing or completed after playback starts. If Android opens an external player instead, status is dispatched; inspect the player to verify playback. To play recordings inside other apps, locate the requested item in that app and use its visible play control.",
@@ -34,13 +35,15 @@ public final class PhoneToolCatalog {
                 "viewId", str("Optional exact viewId from an observed Android screen"),
                 "timeoutMs", obj("type", "integer", "minimum", 1, "maximum", 30000, "description", "Wait time, defaults to 10000 ms")), "package"));
         tools.put(tool("mobile_phone_action", "Operate the Android phone with explicit user-enabled control. Read a fresh mobile_phone_screen before acting on a node, coordinates or focused editor; supply its snapshotId. Returns dispatch/action result, not proof the task succeeded: inspect again. Does not bypass Android permissions, lock screen or protected content.",
-            obj("action", obj("type", "string", "enum", array("tap", "long_press", "set_text", "select_text", "insert_text", "editor_action", "scroll_forward", "scroll_backward", "swipe", "back", "home", "recents", "notifications", "quick_settings", "open_app", "open_url", "open_file", "share_file")),
+            obj("action", obj("type", "string", "enum", array("tap", "long_press", "set_text", "select_text", "insert_text", "editor_action", "scroll_forward", "scroll_backward", "swipe", "back", "home", "recents", "notifications", "quick_settings", "open_app", "open_url", "open_file", "share_file", "media_control")),
                 "snapshotId", str("Latest screen snapshotId; required for tap, long_press, set_text, select_text, insert_text, editor_action, scroll and swipe"),
                 "nodeId", str("Node id from that snapshot; required for set_text, select_text and scroll, preferred for tapping"),
                 "text", str("set_text replaces an editable node, including empty text to clear. select_text selects an exact unique fragment in a focused node with canSelectText without changing the text. insert_text inserts nonempty text at the cursor or selection; omit nodeId. Line breaks require focusedTextInputMultiline=true. insert_text does not invoke an editor action."),
                 "editorAction", obj("type", "string", "enum", array("enter", "go", "search", "send", "next", "done", "previous"),
                     "description", "For editor_action only. Use the exact focusedEditorAction from the fresh screen. Omit text and nodeId."),
-                "package", str("Exact launchable package returned by mobile_phone_apps, for open_app"),
+                "package", str("Exact package from mobile_phone_apps for open_app or from mobile_phone_now_playing for media_control"),
+                "mediaAction", obj("type", "string", "enum", array("play", "pause", "next", "previous"),
+                    "description", "For media_control only. Send action, package and a supported control reported by the matching media session."),
                 "url", str("For open_url only. Send only action and the exact absolute HTTP or HTTPS URL without embedded credentials. Android chooses the link handler."),
                 "path", str("For open_file or share_file. Send only action and the file path relative to the active workspace. Android opens a viewer or presents its Sharesheet with that one file."),
                 "x", number(), "y", number(), "endX", number(), "endY", number(),
@@ -58,6 +61,7 @@ public final class PhoneToolCatalog {
         "Use open_file for a document or media file the user asks to open in Android, including output saved by a terminal command. Pass its path relative to the active workspace, then inspect the viewer to verify the result. " +
         "Use share_file for a requested workspace attachment. It opens the Android Sharesheet for one file and does not select a target or deliver a message. Inspect it before acting, choose a target only if the user requested it, and do not send if the user asked only to attach. " +
         "For music playing on this phone first try mobile_phone_now_playing. If several sessions report playing, use the app the user named or corroborate the track before identifying one. If metadata cannot identify the audible music, use mobile_phone_recognize_music if AudD is configured. " +
+        "For requested playback controls use media_control with the exact package and a control that mobile_phone_now_playing with includeState=true reports. Verify state or track afterward before sending another command. If the session offers no matching control, use the visible controls in the requested app. " +
         "For an explicit send request, provide the exact recipient, subject and body to mobile_phone_send_email if SMTP is configured. The native confirmation is mandatory; do not attempt to approve it yourself or automatically retry a declined or indeterminate send. For a draft, or if the user has not set up SMTP, use mobile_phone_compose_email and report it as a draft. Use mobile_phone_play_audio for a permitted audio file and mobile_phone_open_music for a music app. " +
         "Use mobile_phone_status first. Only the user can enable Accessibility access and phone control in Settings > Tools; never automate granting yourself permissions or enabling control. " +
         "Read mobile_phone_screen before acting. Use mobile_phone_wait_screen when a known app or control must appear after an action. Prefer node ids and always supply the latest snapshotId for screen-targeted actions. If a tap is rejected because the screen changed or the element moved, refresh the screen and find the same control before retrying. " +

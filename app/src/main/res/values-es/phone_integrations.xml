@@ -29,8 +29,10 @@
     <string name="phone_focused_input_invalid">Proporciona texto sin caracteres de control ni identificador de elemento. Los saltos de línea requieren un editor multilínea.</string>
     <string name="phone_focused_editor_action_invalid">Indica la acción que muestra el editor enfocado, sin texto ni identificador de elemento.</string>
     <string name="now_playing_service_label">Reproducción en curso para Mobile Codex</string>
-    <string name="now_playing_permission_required">Activa Reproducción en curso para Mobile Codex en el acceso a notificaciones de Android para identificar lo que está sonando.</string>
+    <string name="now_playing_permission_required">Activa Reproducción en curso para Mobile Codex en el acceso a notificaciones de Android para consultar y controlar la reproducción.</string>
     <string name="phone_media_unavailable">Las sesiones multimedia de Android no están disponibles.</string>
+    <string name="phone_media_sessions_ambiguous">La app tiene más de una sesión multimedia activa. Usa sus controles visibles.</string>
+    <string name="phone_media_control_unavailable">La app no tiene una sesión multimedia activa compatible con este control.</string>
     <string name="phone_email_invalid_recipient">Indica una dirección de correo válida.</string>
     <string name="phone_email_invalid_content">Falta el asunto o el cuerpo del correo, o supera la longitud admitida.</string>
     <string name="phone_email_unavailable">Android no pudo abrir el editor de correo.</string>

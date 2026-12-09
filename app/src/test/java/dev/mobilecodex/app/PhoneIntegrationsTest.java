@@ -58,7 +58,7 @@ public class PhoneIntegrationsTest {
 
     @Test public void nowPlayingRequiresAccessAndUsesOnlyThePlayingSession() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
-        assertThrows(IOException.class, () -> PhoneIntegrations.nowPlaying(context, null));
+        assertThrows(IOException.class, () -> PhoneIntegrations.nowPlaying(context, null, false));
         ComponentName listener = new ComponentName(context, NowPlayingNotificationListener.class);
         Shadows.shadowOf(context.getSystemService(NotificationManager.class)).setNotificationListenerAccessGranted(listener, true);
         var manager = Shadows.shadowOf(context.getSystemService(MediaSessionManager.class));
@@ -67,15 +67,15 @@ public class PhoneIntegrationsTest {
         try {
             MediaController old = controller(context, paused, PlaybackState.STATE_PAUSED, "Old track");
             manager.addController(old);
-            assertEquals("not_playing", PhoneIntegrations.nowPlaying(context, null).getString("status"));
+            assertEquals("not_playing", PhoneIntegrations.nowPlaying(context, null, false).getString("status"));
             MediaController playing = controller(context, current, PlaybackState.STATE_PLAYING, "Fixture track");
             manager.addController(playing);
-            JSONObject result = PhoneIntegrations.nowPlaying(context, null);
+            JSONObject result = PhoneIntegrations.nowPlaying(context, null, false);
             assertEquals("Fixture track", result.getString("title"));
             assertEquals("Fixture artist", result.getString("artist"));
             assertEquals("media_session", result.getString("source"));
             Shadows.shadowOf(playing).setMetadata(null);
-            assertEquals("metadata_unavailable", PhoneIntegrations.nowPlaying(context, null).getString("status"));
+            assertEquals("metadata_unavailable", PhoneIntegrations.nowPlaying(context, null, false).getString("status"));
         } finally {
             manager.clearControllers();
             current.release();
@@ -100,27 +100,73 @@ public class PhoneIntegrationsTest {
             Shadows.shadowOf(voice).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 2600, 1).build());
             manager.addController(voice);
 
-            JSONObject both = PhoneIntegrations.nowPlaying(context, null);
+            JSONObject both = PhoneIntegrations.nowPlaying(context, null, false);
             assertEquals("multiple_playing", both.getString("status"));
             assertEquals(2, both.getJSONArray("sessions").length());
             assertFalse(both.has("title"));
-            JSONObject requested = PhoneIntegrations.nowPlaying(context, "test.requested");
+            JSONObject requested = PhoneIntegrations.nowPlaying(context, "test.requested", false);
             assertEquals("test.requested", requested.getString("package"));
             assertEquals("Nota de voz", requested.getString("title"));
             assertEquals(2600, requested.getLong("reportedPositionMs"));
-            assertThrows(IOException.class, () -> PhoneIntegrations.nowPlaying(context, ""));
+            assertThrows(IOException.class, () -> PhoneIntegrations.nowPlaying(context, "", false));
             JSONObject tool = PhoneUseService.execute(context, "mobile_phone_now_playing", obj("package", "test.requested"));
             assertEquals("Nota de voz", new JSONObject(tool.getJSONArray("contentItems").getJSONObject(0).getString("text")).getString("title"));
             assertThrows(IOException.class, () -> PhoneUseService.execute(context, "mobile_phone_now_playing", obj("package", JSONObject.NULL)));
 
             Shadows.shadowOf(voice).setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED, 2600, 0).build());
-            assertEquals("not_playing", PhoneIntegrations.nowPlaying(context, "test.requested").getString("status"));
-            assertEquals("session_unavailable", PhoneIntegrations.nowPlaying(context, "test.missing").getString("status"));
-            assertEquals("Other song", PhoneIntegrations.nowPlaying(context, null).getString("title"));
+            assertEquals("not_playing", PhoneIntegrations.nowPlaying(context, "test.requested", false).getString("status"));
+            assertEquals("session_unavailable", PhoneIntegrations.nowPlaying(context, "test.missing", false).getString("status"));
+            assertEquals("Other song", PhoneIntegrations.nowPlaying(context, null, false).getString("title"));
         } finally {
             manager.clearControllers();
             target.release();
             unrelated.release();
+        }
+    }
+
+    @Test public void pausedSessionReportsOnlyAdvertisedControlsAndChecksPermissionBeforeDispatch() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(context.getSystemService(PowerManager.class)).setIsInteractive(true);
+        ComponentName listener = new ComponentName(context, NowPlayingNotificationListener.class);
+        Shadows.shadowOf(context.getSystemService(NotificationManager.class)).setNotificationListenerAccessGranted(listener, true);
+        var manager = Shadows.shadowOf(context.getSystemService(MediaSessionManager.class));
+        MediaSession session = new MediaSession(context, "paused");
+        MediaSession duplicate = new MediaSession(context, "duplicate");
+        String target = "test.requested";
+        try {
+            MediaController paused = controller(context, session, PlaybackState.STATE_PAUSED, "Paused track");
+            Shadows.shadowOf(paused).setPackageName(target);
+            Shadows.shadowOf(paused).setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_PLAY_PAUSE)
+                .setState(PlaybackState.STATE_PAUSED, 2600, 0).build());
+            manager.addController(paused);
+
+            JSONObject tool = PhoneUseService.execute(context, "mobile_phone_now_playing", obj("package", target, "includeState", true));
+            JSONObject state = new JSONObject(tool.getJSONArray("contentItems").getJSONObject(0).getString("text"));
+            assertEquals("paused", state.getString("playbackState"));
+            assertEquals("Paused track", state.getString("title"));
+            assertEquals("[\"play\",\"next\"]", state.getJSONArray("controls").toString());
+            assertFalse(PhoneIntegrations.nowPlaying(context, target, false).has("playbackState"));
+            assertThrows(IOException.class, () -> PhoneUseService.execute(context, "mobile_phone_now_playing",
+                obj("includeState", "true")));
+
+            IOException expired = assertThrows(IOException.class, () -> PhoneIntegrations.controlMedia(context, target, "play",
+                () -> { throw new IOException("Turn ended"); }));
+            assertEquals("Turn ended", expired.getMessage());
+            IOException unsupported = assertThrows(IOException.class, () -> PhoneIntegrations.controlMedia(context, target, "pause",
+                () -> fail("An unsupported command must not reach dispatch")));
+            assertEquals(context.getString(R.string.phone_media_control_unavailable), unsupported.getMessage());
+
+            MediaController second = controller(context, duplicate, PlaybackState.STATE_PAUSED, "Other track");
+            Shadows.shadowOf(second).setPackageName(target);
+            manager.addController(second);
+            IOException ambiguous = assertThrows(IOException.class, () -> PhoneIntegrations.controlMedia(context, target, "play",
+                () -> fail("An ambiguous command must not reach dispatch")));
+            assertEquals(context.getString(R.string.phone_media_sessions_ambiguous), ambiguous.getMessage());
+        } finally {
+            manager.clearControllers();
+            duplicate.release();
+            session.release();
         }
     }
 

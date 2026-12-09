@@ -325,11 +325,12 @@ public final class PhoneUseService extends AccessibilityService {
         catch (IOException | IllegalStateException disabled) { return null; }
     }
 
-    private static JSONObject nowPlaying(Context context, JSONObject args) throws IOException {
+    private static JSONObject nowPlaying(Context context, JSONObject args) throws Exception {
         Object packageName = args.opt("package");
-        if (packageName != null && !(packageName instanceof String))
+        Object includeState = args.opt("includeState");
+        if ((packageName != null && !(packageName instanceof String)) || (includeState != null && !(includeState instanceof Boolean)))
             throw new IOException(context.getString(R.string.phone_external_invalid_request));
-        return PhoneIntegrations.nowPlaying(context, (String) packageName);
+        return PhoneIntegrations.nowPlaying(context, (String) packageName, Boolean.TRUE.equals(includeState));
     }
 
     static JSONObject execute(Context context, String tool, JSONObject args) throws Exception {
@@ -360,7 +361,7 @@ public final class PhoneUseService extends AccessibilityService {
                 if (!connected.getAsBoolean()) throw new IOException("The Android command was cancelled before dispatch.");
                 new CliConsent(this, ticket).check();
                 if (assistantResult != null &&
-                    (tool.equals("mobile_phone_screen") || tool.equals("mobile_phone_action")))
+                    (tool.equals("mobile_phone_screen") || (tool.equals("mobile_phone_action") && !args.optString("action").equals("media_control"))))
                     assistantResult.hideWhileActing();
                 ActionPermission permission = () -> {
                     requireAutomationView();
@@ -512,6 +513,16 @@ public final class PhoneUseService extends AccessibilityService {
             if (launch == null) throw new IOException(t("실행 가능한 앱이 없습니다. mobile_phone_apps로 패키지 이름을 확인해 주세요."));
             permission.check();
             startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); invalidate(); success(future, ticket, obj("accepted", true, "package", name)); return;
+        }
+        if (action.equals("media_control")) {
+            if (args.length() != 3 || !(args.opt("package") instanceof String target) ||
+                    !(args.opt("mediaAction") instanceof String operation))
+                throw new IOException(getString(R.string.phone_external_invalid_request));
+            PhoneIntegrations.controlMedia(this, target, operation, permission);
+            invalidate();
+            success(future, ticket, obj("accepted", true, "action", action, "package", target,
+                "mediaAction", operation, "verify", "mobile_phone_now_playing"));
+            return;
         }
         if (action.equals("open_url")) {
             if (args.length() != 2 || !(args.opt("url") instanceof String url))

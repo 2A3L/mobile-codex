@@ -67,6 +67,7 @@ final class AndroidPhoneCli implements Closeable {
                 + "To open a user-requested HTTP or HTTPS link, use action with action=open_url and url only. Read the screen to verify where Android opened it. "
                 + "To open a workspace file the user requested, use action with action=open_file and a relative path only. Read the screen to verify the viewer. "
                 + "For the Android Sharesheet, use action with action=share_file and a relative path only. This prepares the attachment for selection in Android. "
+                + "Read now-playing with includeState=true for media controls. Use action with action=media_control, exact package and mediaAction, then read the state again. "
                 + "wait-screen requires package and accepts exact viewId or text and timeoutMs. It returns a fresh screen tree without a screenshot. "
                 + "screen excludes screenshots unless requested. insert_text accepts line breaks only if focusedTextInputMultiline is true. "
                 + "select_text selects an exact unique fragment on a focused node that reports canSelectText. Read and verify the selection before inserting. "
