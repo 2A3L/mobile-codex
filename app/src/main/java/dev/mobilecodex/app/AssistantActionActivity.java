@@ -207,7 +207,7 @@ public final class AssistantActionActivity extends Activity {
         if (request != null) engine.cancelAssistantApproval(request, this);
         finishApproval();
     }
-    void finishApproval() {
+    private void finishApproval() {
         resumed = false;
         if (card != null) card.setVisibility(View.INVISIBLE);
         finish();

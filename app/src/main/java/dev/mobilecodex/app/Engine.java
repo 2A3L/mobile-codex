@@ -3517,7 +3517,7 @@ public final class Engine {
                     }
                 }
                 boolean approvedBeforeClosing = confirmed;
-                closeAssistantApproval(prompt, true, () -> {
+                closeAssistantApproval(prompt, () -> {
                     if (shownAssistantServerRequest == request) {
                         JSONObject result = request.declined;
                         if (approvedBeforeClosing) {
@@ -3635,21 +3635,16 @@ public final class Engine {
         return approval.form == null ? inAssistantControlScope(connection, turn) : inAssistantTurnScope(connection, turn);
     }
 
-    private void finishAssistantApproval(AssistantApproval request) {
-        if (request == null) return;
-        closeAssistantApproval(request, false, this::drainAssistantServerApprovals);
-    }
-
-    private void closeAssistantApproval(AssistantApproval request, boolean waitForStop, Runnable continuation) {
+    private void closeAssistantApproval(AssistantApproval request, Runnable continuation) {
+        if (request == null) { continuation.run(); return; }
         new Handler(Looper.getMainLooper()).post(() -> {
             AssistantActionActivity activity = request.presenter;
             Runnable closed = () -> {
                 if (assistantApproval == request) assistantApproval = null;
                 if (!io.isShutdown()) io.execute(continuation);
             };
-            if (activity != null && waitForStop) { activity.finishApprovalAfterStop(closed); return; }
-            if (activity != null) activity.finishApproval();
-            closed.run();
+            if (activity == null) closed.run();
+            else activity.finishApprovalAfterStop(closed);
         });
     }
     private boolean requestAssistantControl(RpcClient connection, Object id, JSONObject params) throws Exception {
@@ -3790,22 +3785,24 @@ public final class Engine {
     }
     private void finishExternalPhoneAction(ExternalPhoneAction action, JSONObject result, Throwable error, Reply reply) {
         if (externalPhoneAction != action) return;
-        externalPhoneAction = null;
-        finishAssistantApproval(action.voice);
-        boolean stale = action.cancelled.get() || (action.voice != null && action.voice.cancelled.get()) || action.connection != rpc || action.connection.isClosed()
-            || !action.turn.equals(runningTurns.get(action.owner));
-        if (stale && action.plan.microphone()) {
-            result = null;
-            error = new IOException(context.getString(R.string.phone_external_cancelled));
-        }
-        if (result != null && stale) {
-            String status = result.optString("status");
-            if (status.equals("accepted") || status.equals("indeterminate"))
-                event("notice", obj("message", context.getString(status.equals("accepted")
-                    ? R.string.phone_external_mail_late_accepted : R.string.phone_external_mail_late_uncertain)));
-        }
-        reply.complete(result, error);
-        drainAgentConsents();
+        closeAssistantApproval(action.voice, () -> {
+            externalPhoneAction = null;
+            boolean stale = action.cancelled.get() || (action.voice != null && action.voice.cancelled.get())
+                || action.connection != rpc || action.connection.isClosed()
+                || !action.turn.equals(runningTurns.get(action.owner));
+            if (stale && action.plan.microphone()) {
+                reply.complete(null, new IOException(context.getString(R.string.phone_external_cancelled)));
+            } else {
+                if (result != null && stale) {
+                    String status = result.optString("status");
+                    if (status.equals("accepted") || status.equals("indeterminate"))
+                        event("notice", obj("message", context.getString(status.equals("accepted")
+                            ? R.string.phone_external_mail_late_accepted : R.string.phone_external_mail_late_uncertain)));
+                }
+                reply.complete(result, error);
+            }
+            drainAgentConsents();
+        });
     }
     private void mutate(String operation, JSONObject args, boolean interactive, Reply reply) throws Exception {
         requireMutationPermission(operation);
@@ -3833,6 +3830,8 @@ public final class Engine {
         approval.decision.whenCompleteAsync((approved, error) -> {
             timeout.cancel(false);
             if (pendingApproval == approval) pendingApproval = null;
+            JSONObject result = null;
+            Throwable failure = null;
             try {
                 JSONObject finishedApprovalSession = session(approvalThread);
                 if (finishedApprovalSession != null) { finishedApprovalSession.put("approvalPending", false); persist(); publish(); }
@@ -3842,10 +3841,16 @@ public final class Engine {
                 if (voice != null) requireAssistantApproval(voice);
                 if (permissionMode.equals("read-only")) throw new IOException(t("현재 읽기 전용 모드입니다. 권한 설정을 변경해 주세요."));
                 if (requestTurn.isBlank() && !approvalWorkspaceKey.equals(documents.key())) throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
-                JSONObject result = withWorkspace(approvalWorkspaceKey, () -> documents.commit(mutation));
-                filesChanged(result, approvalThread); reply.complete(result, null);
-            } catch (Throwable e) { reply.complete(null, unwrap(e)); }
-            finally { finishAssistantApproval(voice); drainAgentConsents(); }
+                JSONObject committed = withWorkspace(approvalWorkspaceKey, () -> documents.commit(mutation));
+                filesChanged(committed, approvalThread);
+                result = committed;
+            } catch (Throwable e) { failure = unwrap(e); }
+            JSONObject outcome = result;
+            Throwable reason = failure;
+            closeAssistantApproval(voice, () -> {
+                reply.complete(outcome, reason);
+                drainAgentConsents();
+            });
         }, io);
         if (voice != null) {
             presentAssistantApproval(voice);

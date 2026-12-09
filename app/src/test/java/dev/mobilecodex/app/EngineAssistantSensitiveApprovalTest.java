@@ -141,10 +141,24 @@ public class EngineAssistantSensitiveApprovalTest {
         Button confirm = (Button) findText("Send fixture");
         assertTrue(confirm.performClick());
         assertFalse(confirm.isEnabled());
+        stopPromptBeforeReply();
         assertTrue(reply(1).getBoolean("success"));
         assertEquals(1, started.get());
-        idleMain();
-        assertTrue(prompt.get().isFinishing());
+    }
+
+    @Test public void acceptedMailIsStillReportedIfTheTurnIsRevokedWhileThePromptCloses() throws Exception {
+        engine.setTestExternalPhonePlanFactory((context, tool, args) -> new ExternalPhoneActions.Plan(
+            "Fixture mail", PREVIEW, "Send fixture", MAIL, false, cancelled -> obj("status", "accepted")));
+        tool(1, MAIL, obj()).get(5, TimeUnit.SECONDS);
+        openPrompt();
+        assertTrue(findText("Send fixture").performClick());
+        awaitPromptFinishing();
+        engine.revokeAssistantApprovals();
+        stopPromptBeforeReply();
+        JSONObject result = reply(1);
+        assertTrue(result.getBoolean("success"));
+        assertEquals("accepted", new JSONObject(result.getJSONArray("contentItems").getJSONObject(0).getString("text"))
+            .getString("status"));
     }
 
     @Test public void losingNativeFocusDuringRecordingPreventsUpload() throws Exception {
@@ -169,10 +183,9 @@ public class EngineAssistantSensitiveApprovalTest {
         } finally {
             recordCanFinish.countDown();
         }
+        stopPromptBeforeReply();
         assertFalse(reply(1).getBoolean("success"));
         assertFalse(uploaded.get());
-        idleMain();
-        assertTrue(prompt.get().isFinishing());
     }
 
     @Test public void deletionRemainsUnchangedWhenKeyguardAppearsAfterTap() throws Exception {
@@ -192,18 +205,18 @@ public class EngineAssistantSensitiveApprovalTest {
             checkAfterTap.countDown();
         }
         blockedCheck.get(5, TimeUnit.SECONDS);
+        stopPromptBeforeReply();
         assertFalse(reply(1).getBoolean("success"));
         assertEquals("keep these bytes", Utf8Files.read(disposable.toPath()));
 
-        idleMain();
-        prompt.pause().stop().destroy();
-        prompt = null;
         Shadows.shadowOf(app.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
         tool(2, DELETE, obj("path", disposable.getName())).get(5, TimeUnit.SECONDS);
         openPrompt();
         assertTrue(findText(dev.mobilecodex.app.core.Texts.t("적용")).performClick());
-        assertTrue(reply(2).getBoolean("success"));
+        awaitEngine();
         assertFalse(disposable.exists());
+        stopPromptBeforeReply();
+        assertTrue(reply(2).getBoolean("success"));
     }
 
     @Test public void nativeApprovalRejectsADirectoryThatGainedAFileWhileDisplayed() throws Exception {
@@ -221,6 +234,7 @@ public class EngineAssistantSensitiveApprovalTest {
             assertEquals(reviewedTime, Files.getLastModifiedTime(folder));
 
             assertTrue(findText(Texts.t("적용")).performClick());
+            stopPromptBeforeReply();
             assertFalse(reply(1).getBoolean("success"));
             assertEquals("original", Utf8Files.read(original));
             assertEquals("added during review", Utf8Files.read(added));
@@ -272,6 +286,7 @@ public class EngineAssistantSensitiveApprovalTest {
             assertTrue(replies.isEmpty());
             assertEquals("untouched", Utf8Files.read(disposable.toPath()));
             prompt.windowFocusChanged(false);
+            stopPromptBeforeReply();
             assertFalse(reply(1).getBoolean("success"));
         } finally {
             service.destroy();
@@ -534,13 +549,23 @@ public class EngineAssistantSensitiveApprovalTest {
     }
 
     private void stopPromptBeforeReply() throws Exception {
-        awaitEngine();
-        idleMain();
-        assertTrue(prompt.get().isFinishing());
+        awaitPromptFinishing();
         prompt.pause();
         assertTrue(replies.isEmpty());
         prompt.stop().destroy();
         prompt = null;
+    }
+
+    private void awaitPromptFinishing() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        do {
+            awaitEngine();
+            idleMain();
+            if (prompt.get().isFinishing()) break;
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        } while (System.nanoTime() < deadline);
+        assertTrue(prompt.get().isFinishing());
+        assertTrue("The tool must not reply while the approval window is active", replies.isEmpty());
     }
 
     private TextView findText(String label) {
@@ -558,7 +583,12 @@ public class EngineAssistantSensitiveApprovalTest {
     }
 
     private JSONObject reply(int id) throws Exception {
-        JSONObject packet = replies.poll(5, TimeUnit.SECONDS);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        JSONObject packet;
+        do {
+            idleMain();
+            packet = replies.poll(10, TimeUnit.MILLISECONDS);
+        } while (packet == null && System.nanoTime() < deadline);
         assertNotNull(packet);
         assertEquals(id, packet.getInt("id"));
         return packet.getJSONObject("result");

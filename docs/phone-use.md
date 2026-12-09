@@ -44,7 +44,9 @@ For an audio file in a folder granted through Android's picker, the built-in pla
 
 Configure an SMTP account and an AudD token in the native dialogs under **Settings → Tools**. Select STARTTLS if your SMTP server requires it, typically on port 587. For implicit TLS, typically on port 465, leave that option unchecked. Both modes validate the server certificate before sending credentials. The confirmation shows the sending account, server, TLS mode and entire email. SMTP acceptance means the server accepted the message for delivery. If the server's final answer is lost, check Sent before trying again.
 
-For ambient recognition, grant Android microphone permission and keep the chat visible. The confirmation explains that the short recording goes to AudD and may use the configured account's quota. The app holds the recording in memory for this request. Use the Android media-session lookup for tracks playing through headphones.
+In a voice task, the assistant can continue after a confirmation for a file deletion, email or music recognition. The result reaches Codex after the confirmation window closes, so it can act on the underlying app in the same turn.
+
+For ambient recognition, grant Android microphone permission and keep the chat or the assistant's recording window visible until capture ends. The confirmation explains that the short recording goes to AudD and may use the configured account's quota. The app holds the recording in memory for this request. Use the Android media-session lookup for tracks playing through headphones.
 
 Actions return whether Android accepted the operation. They do not claim the requested task succeeded. The agent is instructed to inspect the resulting screen and verify the outcome. These tools coexist with the existing file tools, plugins, skills, MCP and shell runtime.
 
