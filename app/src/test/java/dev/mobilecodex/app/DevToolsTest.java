@@ -32,4 +32,10 @@ public class DevToolsTest {
         assertFalse(check.optBoolean("ok")); assertEquals("Missing tool", check.optString("name"));
         assertFalse(check.optString("output").isBlank());
     }
+    @Test public void sshIdentityReturnsOnlyPublicKeyWithFixedLabel() throws Exception {
+        String publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
+        assertEquals(publicKey + " mobile-codex", DevTools.ed25519PublicKey(publicKey + " unrelated comment"));
+        assertThrows(java.io.IOException.class, () -> DevTools.ed25519PublicKey("-----BEGIN OPENSSH PRIVATE KEY-----"));
+        assertThrows(java.io.IOException.class, () -> DevTools.ed25519PublicKey(publicKey + "Z"));
+    }
 }

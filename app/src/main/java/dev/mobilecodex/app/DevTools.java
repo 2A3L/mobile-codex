@@ -8,12 +8,14 @@ import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import static dev.mobilecodex.app.core.Json.*;
 
 /** APK-installed native tools and versioned, offline standard-library installation. */
 final class DevTools {
+    static final String SSH_IDENTITY_PATH = ".ssh/mobile-codex/id_ed25519";
     private final Context context;
     private final File nativeDir;
     private JSONObject manifest;
@@ -112,6 +114,61 @@ final class DevTools {
     void configure(ProcessBuilder builder, File codexHome, File aliases) throws Exception {
         File root = prepare();
         environment(builder.environment(), root, nativeDir, context.getFilesDir(), context.getCacheDir(), codexHome, aliases, manifest);
+    }
+
+    synchronized String sshIdentity(boolean create) throws Exception {
+        Path identity = context.getFilesDir().toPath().resolve(SSH_IDENTITY_PATH);
+        Path managed = identity.getParent();
+        Path ssh = managed.getParent();
+        if (!Files.exists(ssh, LinkOption.NOFOLLOW_LINKS) && !create) return null;
+        Files.createDirectories(ssh, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        if (!Files.isDirectory(ssh, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid SSH directory");
+        if (Files.exists(managed, LinkOption.NOFOLLOW_LINKS)) {
+            Path target = Files.readSymbolicLink(managed);
+            if (target.getNameCount() != 1 || target.isAbsolute() || !target.toString().startsWith(".mobile-codex-"))
+                throw new IOException("Invalid managed SSH identity directory");
+            return sshPublicKey(ssh.resolve(target), identity.getFileName().toString());
+        }
+        if (!create) return null;
+        Path staging = Files.createTempDirectory(ssh, ".mobile-codex-");
+        boolean published = false;
+        String filename = identity.getFileName().toString();
+        try {
+            sshKeygen("-q", "-t", "ed25519", "-N", "", "-C", "mobile-codex", "-f", staging.resolve(filename).toString());
+            String publicKey = sshPublicKey(staging, filename);
+            // Publish the complete pair without replacing an existing destination.
+            Os.symlink(staging.getFileName().toString(), managed.toString());
+            published = true;
+            return publicKey;
+        } finally {
+            if (!published) removeStaging(staging);
+        }
+    }
+
+    private String sshPublicKey(Path directory, String filename) throws Exception {
+        Path key = directory.resolve(filename);
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(key, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Incomplete managed SSH identity");
+        return ed25519PublicKey(sshKeygen("-y", "-P", "", "-f", key.toString()));
+    }
+
+    private String sshKeygen(String... args) throws Exception {
+        if (!loadError.isEmpty() || manifest == null) throw new IOException(loadError);
+        List<String> command = new ArrayList<>();
+        command.add(requireNative(manifest.getJSONObject("commands").getJSONObject("ssh-keygen").getString("native")).getAbsolutePath());
+        command.addAll(List.of(args));
+        ProcessBuilder builder = new ProcessBuilder(command).directory(context.getCacheDir())
+            .redirectInput(new File("/dev/null")).redirectErrorStream(true);
+        JSONObject result = probe("ssh-keygen", builder);
+        if (!result.optBoolean("ok")) throw new IOException("ssh-keygen failed");
+        return result.getString("output");
+    }
+
+    static String ed25519PublicKey(String output) throws IOException {
+        String[] fields = output.split("[ \\t]+", 3);
+        if (fields.length < 2 || !fields[0].equals("ssh-ed25519")
+            || !fields[1].matches("AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}")) throw new IOException("Invalid SSH public key");
+        return fields[0] + " " + fields[1] + " mobile-codex";
     }
     static void environment(Map<String, String> env, File prefix, File nativeDir, File home, File cache, File codexHome, File aliases, JSONObject manifest) throws Exception {
         String usr = prefix.getAbsolutePath(), lib = nativeDir.getAbsolutePath();

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ssh_identity_title">SSH 키 설정</string>
+    <string name="ssh_identity_loading">SSH 키를 확인하는 중…</string>
+    <string name="ssh_identity_empty">Android 셸에서 사용할 Ed25519 키를 만듭니다. 비밀 키는 암호 없이 Mobile Codex의 앱 전용 저장소에 보관됩니다.</string>
+    <string name="ssh_identity_ready">사용할 SSH 계정에 이 공개 키를 추가하세요.\n\n%1$s\n\nAndroid 셸에서 %2$s 뒤에 SSH 사용자와 호스트를 입력하세요.</string>
+    <string name="ssh_identity_generate">키 생성</string>
+    <string name="ssh_identity_copy">공개 키 복사</string>
+    <string name="ssh_identity_error">SSH 키를 읽거나 만들 수 없습니다. 번들 도구와 .ssh 디렉터리를 확인하세요.</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ssh_identity_title">SSH identity</string>
+    <string name="ssh_identity_loading">Checking SSH identity…</string>
+    <string name="ssh_identity_empty">Generate an Ed25519 key for the Android shell. The private key stays in Mobile Codex’s private storage without a passphrase.</string>
+    <string name="ssh_identity_ready">Add this public key to the SSH account you want to use.\n\n%1$s\n\nIn the Android shell, use %2$s followed by your SSH user and host.</string>
+    <string name="ssh_identity_generate">Generate key</string>
+    <string name="ssh_identity_copy">Copy public key</string>
+    <string name="ssh_identity_error">Couldn’t read or create the SSH identity. Check the bundled tools and the .ssh directory.</string>
+</resources>

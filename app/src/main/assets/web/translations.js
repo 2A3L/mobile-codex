@@ -358,6 +358,7 @@ window.MobileCodexEnglish = {
   "현재 프로젝트 폴더에서 셸 명령을 실행합니다. 번들 개발 도구는 사용할 수 없습니다.": "Run shell commands in the current project folder. Bundled development tools are unavailable.",
   "실행 확인 중…": "Checking tools…",
   "도구 실행 확인": "Check tool execution",
+  "SSH 키 설정": "SSH identity",
   "도구 실행 확인이 완료되었습니다.": "Tool checks finished.",
   "실행 결과를 받지 못했습니다. 다시 시도해 주세요.": "No execution results received. Please try again.",
   "도구 실행 확인을 완료했습니다.": "Tool checks complete.",

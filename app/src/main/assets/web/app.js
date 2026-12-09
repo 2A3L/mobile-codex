@@ -1320,6 +1320,7 @@
     output.textContent = devtoolsCheckResult || '';
     $('devtools-check').disabled = devtoolsChecking;
     $('devtools-check').textContent = devtoolsChecking ? t('실행 확인 중…') : t('도구 실행 확인');
+    $('ssh-identity').hidden = !Array.isArray(info?.tools) || !info.tools.some(tool => tool?.name === 'OpenSSH');
   }
   function linuxStatus(value) {
     return value && typeof value === 'object' ? value : null;
@@ -2942,7 +2943,8 @@
   for (const [id, action] of [
     ['mail-integration-configure', 'ui.configureMail'],
     ['music-integration-configure', 'ui.configureMusic'],
-    ['music-integration-microphone', 'ui.musicMicrophonePermission']
+    ['music-integration-microphone', 'ui.musicMicrophonePermission'],
+    ['ssh-identity', 'ui.sshIdentity']
   ]) on(id, async () => {
     const control = $(id);
     if (control.disabled) return;

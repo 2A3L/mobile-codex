@@ -948,6 +948,7 @@ public final class Engine {
         else if (currentLive && method.equals("thread/realtime/closed")) clearLive("closed");
     }
     public void phoneStateChanged() { io.execute(this::publish); }
+    String sshIdentity(boolean create) throws Exception { return devTools.sshIdentity(create); }
     public void handle(String action, JSONObject args, Reply reply) {
         if (action.equals("chat.stop")) {
             PhoneTurn foreground = foregroundPhoneTurn;
@@ -1784,6 +1785,9 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
+            + " In the native Android shell, if the user has set up the Mobile Codex SSH identity in Settings > Tools, "
+            + "use ssh -i \"$HOME/" + DevTools.SSH_IDENTITY_PATH + "\" for servers where the user registered that public key. "
+            + "Keep host key verification enabled."
             + linuxInstructions(linux.status()) + ChatIconInstructions.forEnabled(chatIconsEnabled) + WidgetInstructions.forEnabled(providerSettings.widgets());
     }
     static String linuxInstructions(JSONObject state) {

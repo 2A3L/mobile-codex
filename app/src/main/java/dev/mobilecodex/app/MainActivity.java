@@ -413,6 +413,48 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private void respond(String id, JSONObject result, Throwable error) {
         event("response", obj("id", id, "result", result, "error", error == null ? null : error.getMessage()));
     }
+    private void showSshIdentity() {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle(R.string.ssh_identity_title)
+            .setMessage(R.string.ssh_identity_loading)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.ssh_identity_generate, null)
+            .show();
+        loadSshIdentity(dialog, false);
+    }
+
+    private void loadSshIdentity(AlertDialog dialog, boolean create) {
+        var action = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        action.setEnabled(false);
+        dialog.setMessage(getString(R.string.ssh_identity_loading));
+        new Thread(() -> {
+            String key;
+            try { key = engine.sshIdentity(create); }
+            catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (dialog.isShowing() && !isDestroyed()) dialog.setMessage(getString(R.string.ssh_identity_error));
+                });
+                return;
+            }
+            runOnUiThread(() -> {
+                if (!dialog.isShowing() || isDestroyed() || isFinishing()) return;
+                if (key == null) {
+                    dialog.setMessage(getString(R.string.ssh_identity_empty));
+                    action.setOnClickListener(view -> loadSshIdentity(dialog, true));
+                } else {
+                    String command = "ssh -i \"$HOME/" + DevTools.SSH_IDENTITY_PATH + "\"";
+                    dialog.setMessage(getString(R.string.ssh_identity_ready, key, command));
+                    action.setText(R.string.ssh_identity_copy);
+                    action.setOnClickListener(view -> {
+                        getSystemService(ClipboardManager.class).setPrimaryClip(
+                            ClipData.newPlainText(getString(R.string.ssh_identity_title), key));
+                        dialog.dismiss();
+                    });
+                }
+                action.setEnabled(true);
+            });
+        }, "ssh-identity").start();
+    }
     @Override public boolean availableForPhoneAction(boolean microphone) {
         return foreground && !AssistantIntegrationsSettings.editing() &&
             (!microphone || (!liveMicrophoneAllowed && dictation != null && !dictation.busy()));
@@ -804,6 +846,15 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             else if (action.equals("ui.configureMusic")) AssistantIntegrationsSettings.showMusic(MainActivity.this, engine::phoneStateChanged);
                             else if (!ExternalPhoneActions.microphoneGranted(MainActivity.this))
                                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MUSIC_MICROPHONE_PERMISSION);
+                            respond(id, obj("ok", true), null);
+                        } catch (Exception e) { respond(id, null, e); }
+                    }); return;
+                }
+                if (action.equals("ui.sshIdentity")) {
+                    runOnUiThread(() -> {
+                        try {
+                            if (!availableForPhoneAction(false)) throw new IllegalStateException(getString(R.string.phone_external_foreground));
+                            showSshIdentity();
                             respond(id, obj("ok", true), null);
                         } catch (Exception e) { respond(id, null, e); }
                     }); return;
